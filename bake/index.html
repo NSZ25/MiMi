@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>빛을 구운 방 · 시험판</title>
+<meta name="theme-color" content="#120d09">
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#120d09;overflow:hidden;overscroll-behavior:none}
+body{font:15px/1.4 system-ui,-apple-system,"Apple SD Gothic Neo",sans-serif;color:#f3e8d8;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#stage{position:fixed;inset:0}
+#stage canvas{display:block;width:100%;height:100%;touch-action:none}
+#vig{position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse 85% 75% at 50% 48%,transparent 58%,rgba(20,10,4,.42))}
+#grain{position:absolute;inset:0;pointer-events:none;opacity:.045;mix-blend-mode:overlay}
+#msg{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;color:#cbb79e;pointer-events:none;transition:opacity .6s}
+#bar{width:140px;height:3px;border-radius:2px;background:rgba(255,240,220,.15);margin:12px auto 0;overflow:hidden}
+#bar i{display:block;height:100%;width:0;background:#e9c58f;transition:width .3s}
+#hint{position:absolute;left:0;right:0;bottom:max(28px,env(safe-area-inset-bottom));text-align:center;font-size:14px;color:rgba(255,246,234,.85);text-shadow:0 1px 6px rgba(0,0,0,.6);pointer-events:none;transition:opacity 1.2s}
+.joy{position:absolute;width:112px;height:112px;margin:-56px 0 0 -56px;border-radius:50%;box-shadow:0 0 0 1.5px rgba(255,246,234,.35) inset;background:rgba(255,246,234,.06);pointer-events:none;display:none}
+.joy i{position:absolute;left:50%;top:50%;width:44px;height:44px;margin:-22px 0 0 -22px;border-radius:50%;background:rgba(255,246,234,.4)}
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="grain" width="128" height="128"></canvas>
+  <div id="vig"></div>
+  <div id="msg"><div>빛을 구운 방을 불러오는 중… 잠깐만!<div id="bar"><i></i></div></div></div>
+  <div id="hint">왼쪽을 끌면 걷고, 오른쪽을 끌면 둘러봐</div>
+  <div class="joy" id="joy"><i></i></div>
+</div>
+<script>
+setTimeout(function () { if (!window.__bkStarted) { var m = document.getElementById('msg'); if (m && !m.dataset.err) m.textContent = '불러오는 데 오래 걸려. 새로고침해 줘!'; } }, 45000);
+</script>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"
+} }
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { FXAAPass } from 'three/addons/postprocessing/FXAAPass.js';
+
+const $ = id => document.getElementById(id);
+const msg = $('msg');
+function fail(err) {
+  msg.dataset.err = 1; msg.style.opacity = 1;
+  msg.textContent = /webgl/i.test(String(err)) ? '이 브라우저에서는 3D를 켤 수 없어 (WebGL 꺼짐)' : '앗, 오류가 났어: ' + String(err && err.message || err).slice(0, 160);
+  console.error(err);
+}
+main().catch(fail);
+
+async function main() {
+const H = globalThis.__BK_HARNESS || null;
+const V3 = THREE.Vector3;
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const touchy = matchMedia('(pointer: coarse)').matches;
+
+// 치수 (미터): 1인칭 시험판과 같음
+const FL = 0.45, KM = FL + 1.8, CEIL = FL + 2.6, EYE = 0.95;
+
+// ---------------------------------------------------------------
+// 렌더러: 빛은 미리 구웠으니 실시간 조명·그림자 없음 (그래서 가벼움)
+// ---------------------------------------------------------------
+const renderer = H
+  ? new THREE.WebGLRenderer({ canvas: H.canvas, context: H.gl, antialias: false })
+  : new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+const DPR = Math.min(devicePixelRatio || 1, touchy ? 2 : 2);
+renderer.setPixelRatio(DPR);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.AgXToneMapping;
+const EXPOSURE = 2.1;
+renderer.toneMappingExposure = EXPOSURE;
+if (!H) $('stage').prepend(renderer.domElement);
+const ANISO = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(60, 1, 0.05, 200);
+camera.rotation.order = 'YXZ';
+
+// 빛 번짐: 1인칭 시험판에서 피피가 고른 세기 그대로 (아주 약하게)
+const BLOOM = { strength: 0.15, radius: 0.4, threshold: 1.35 };
+let composer = null;
+if (!H && renderer.capabilities.isWebGL2) {
+  const rt = new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType });
+  composer = new EffectComposer(renderer, rt);
+  composer.addPass(new RenderPass(scene, camera));
+  composer.addPass(new UnrealBloomPass(new THREE.Vector2(256, 256), BLOOM.strength, BLOOM.radius, BLOOM.threshold));
+  composer.addPass(new OutputPass());
+  composer.addPass(new FXAAPass());
+}
+
+// ---------------------------------------------------------------
+// 불러오기
+// ---------------------------------------------------------------
+const bar = document.querySelector('#bar i');
+let done = 0, total = 1;
+const tick1 = () => { done++; if (bar) bar.style.width = Math.round(100 * done / total) + '%'; };
+const texLoader = new THREE.TextureLoader();
+function loadTex(url) {
+  if (H) return H.loadTex(url).then(t => { tick1(); return t; });
+  return new Promise((res, rej) => texLoader.load(url, t => { tick1(); res(t); }, undefined, rej));
+}
+async function loadJSON(url) { if (H) return H.loadJSON(url); const r = await fetch(url); return r.json(); }
+async function loadGLB(url) {
+  if (H) { const g = await H.loadGLB(url); tick1(); return g; }
+  const l = new GLTFLoader(); l.setMeshoptDecoder(MeshoptDecoder);
+  const g = await l.loadAsync(url); tick1(); return g;
+}
+
+const META = await loadJSON('room.json?v=1');
+const MATS = META.mats;
+const texNames = [...new Set(Object.values(MATS).map(m => m.tex).filter(Boolean))];
+total = texNames.length + 4;
+const [gltf, lmNear, lmPaper, lmFar, ...albedo] = await Promise.all([
+  loadGLB('room.glb?v=1'), loadTex('lm/lm_near.webp?v=1'), loadTex('lm/lm_paper.webp?v=1'), loadTex('lm/lm_far.webp?v=1'),
+  ...texNames.map(n => loadTex('tex/' + n + '?v=1'))
+]);
+const TEX = {};
+texNames.forEach((n, i) => {
+  const t = albedo[i]; t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.flipY = false; t.anisotropy = ANISO; t.needsUpdate = true; TEX[n] = t;
+});
+for (const t of [lmNear, lmPaper, lmFar]) {
+  t.colorSpace = THREE.NoColorSpace; t.flipY = false; t.channel = 1; t.generateMipmaps = true;
+  t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.needsUpdate = true;
+}
+
+// ---------------------------------------------------------------
+// 재질: 색은 실사풍 질감, 빛은 구운 라이트맵(로그로 저장된 밝기)
+// ---------------------------------------------------------------
+const LO = META.lo, HI = META.hi;
+const decode = `vec4 lightMapTexel = texture2D( lightMap, vLightMapUv );
+  lightMapTexel.rgb = exp2( lightMapTexel.rgb * ${(HI - LO).toFixed(3)} + ${LO.toFixed(3)} );`;
+const lmChunk = THREE.ShaderChunk.lights_fragment_maps
+  .replace('vec4 lightMapTexel = texture2D( lightMap, vLightMapUv );', decode)
+  .replace('iblIrradiance += getIBLIrradiance( geometryNormal );', '');   // 주변광은 라이트맵에 이미 들어 있음
+function patchStd(m) {
+  m.onBeforeCompile = sh => { sh.fragmentShader = sh.fragmentShader.replace('#include <lights_fragment_maps>', lmChunk); };
+  m.customProgramCacheKey = () => 'bk-std';
+}
+function patchBasic(m) {
+  m.onBeforeCompile = sh => { sh.fragmentShader = sh.fragmentShader.replace('vec4 lightMapTexel = texture2D( lightMap, vLightMapUv );', decode); };
+  m.customProgramCacheKey = () => 'bk-basic';
+}
+const stdMats = [];
+function makeMat(name, lm) {
+  const d = MATS[name] || { color: [0.5, 0.5, 0.5], rough: 0.7 };
+  if (d.paper) {   // 창호지: 보이는 빛을 통째로 구워 둠
+    const m = new THREE.MeshBasicMaterial({ color: 0xffffff, lightMap: lm, lightMapIntensity: Math.PI, side: THREE.FrontSide });
+    patchBasic(m); return m;
+  }
+  const m = new THREE.MeshStandardMaterial({
+    map: d.tex ? TEX[d.tex] : null, roughness: d.rough, metalness: d.metal || 0,
+    lightMap: lm, lightMapIntensity: Math.PI, envMapIntensity: 1.0
+  });
+  if (d.color) m.color.setRGB(...d.color);
+  if (d.tint) m.color.multiply(new THREE.Color().setRGB(...d.tint));
+  patchStd(m); stdMats.push(m); return m;
+}
+const lmFor = { Near: lmNear, Paper: lmPaper, Far: lmFar };
+const matCache = {};
+gltf.scene.traverse(o => {
+  if (!o.isMesh) return;
+  let grp = o.name;
+  for (let p = o; p; p = p.parent) if (lmFor[p.name]) { grp = p.name; break; }
+  const lm = lmFor[grp] || lmNear;
+  const name = o.material && o.material.name;
+  const key = grp + ':' + name;
+  o.material = matCache[key] || (matCache[key] = makeMat(name, lm));
+  o.matrixAutoUpdate = false; o.updateMatrix();
+});
+scene.add(gltf.scene);
+gltf.scene.updateMatrixWorld(true);
+
+// 다락 덮개: 블렌더에서는 지붕 덩어리가 막아 주던 천장 위 빈 곳을 어둡게 막음
+{
+  const g = new THREE.PlaneGeometry(6.4, 6.0); g.rotateX(Math.PI / 2);
+  const cap = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(0.012, 0.008, 0.005) }));
+  cap.position.set(0.0, CEIL + 0.02, -0.75); scene.add(cap);
+}
+
+// 하늘 (블렌더에서 구울 때 쓴 하늘과 같은 색)
+{
+  const g = new THREE.SphereGeometry(150, 32, 16);
+  const m = new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false,
+    uniforms: { a: { value: new THREE.Color().setRGB(1.0, 0.82, 0.62).multiplyScalar(1.1) }, b: { value: new THREE.Color().setRGB(0.32, 0.52, 0.95).multiplyScalar(1.1) } },
+    vertexShader: 'varying vec3 vD; void main(){ vD = normalize(position); vec4 p = projectionMatrix * modelViewMatrix * vec4(position,1.0); gl_Position = p.xyww; }',
+    fragmentShader: 'uniform vec3 a; uniform vec3 b; varying vec3 vD; void main(){ float t = clamp((vD.y - 0.5) / 0.35, 0.0, 1.0); gl_FragColor = vec4(mix(a, b, t), 1.0);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}'
+  });
+  const sky = new THREE.Mesh(g, m); sky.frustumCulled = false; sky.renderOrder = -1; scene.add(sky);
+}
+
+// 반사: 방 한가운데서 한 번 찍어 둔 주변 모습을 반질반질한 바닥·칠·금박에 비춤
+{
+  const rt = new THREE.WebGLCubeRenderTarget(256, { type: H ? THREE.FloatType : THREE.HalfFloatType, generateMipmaps: false });
+  const cc = new THREE.CubeCamera(0.05, 200, rt);
+  cc.position.set(0.0, FL + 1.1, 0.6);
+  scene.add(cc);
+  const tm = renderer.toneMapping; renderer.toneMapping = THREE.NoToneMapping;
+  cc.update(renderer, scene);
+  renderer.toneMapping = tm;
+  const pm = new THREE.PMREMGenerator(renderer);
+  const env = pm.fromCubemap(rt.texture).texture;
+  for (const m of stdMats) { m.envMap = env; m.needsUpdate = true; }
+  pm.dispose(); rt.dispose(); scene.remove(cc);
+}
+
+// ---------------------------------------------------------------
+// 공기 속 빛 기둥과 먼지 (1인칭 시험판과 같은 방식, 구운 햇살 자리에 맞춤)
+// ---------------------------------------------------------------
+const sunDir = new V3(...META.sun).normalize();
+const shaftMat = new THREE.ShaderMaterial({
+  uniforms: { uCol: { value: new THREE.Color(1.0, 0.72, 0.42) }, uTime: { value: 0 }, uS: { value: composer ? 0.14 : 0.3 } },
+  vertexShader: `varying vec3 vW; varying vec3 vN; varying float vT; attribute float aT;
+    void main(){ vec4 w = modelMatrix * vec4(position,1.0); vW = w.xyz; vN = normalize(mat3(modelMatrix)*normal); vT = aT; gl_Position = projectionMatrix * viewMatrix * w; }`,
+  fragmentShader: `uniform vec3 uCol; uniform float uTime; uniform float uS; varying vec3 vW; varying vec3 vN; varying float vT;
+    void main(){ vec3 V = normalize(cameraPosition - vW); float f = pow(abs(dot(normalize(vN), V)), 1.6);
+      float n = 0.75 + 0.25 * sin(vW.x * 3.1 + vW.y * 1.7 + uTime * 0.4) * sin(vW.z * 2.3 - uTime * 0.3);
+      float h = smoothstep(0.0, 0.45, vW.y - 0.45);               // 바닥 닿는 곳은 부드럽게 사라짐
+      float near = smoothstep(0.25, 1.4, length(cameraPosition - vW));   // 눈앞에서는 옅게
+      gl_FragColor = vec4(uCol * f * (0.2 + 0.8 * vT) * n * uS * h * near, 1.0); }`,
+  transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide
+});
+const shafts = [];
+function shaft(pts) {
+  const P = pts.map(p => new V3(...p));
+  const Q = P.map(p => p.clone().addScaledVector(sunDir, -(p.y - FL) / sunDir.y));
+  for (const q of Q) q.y = FL + 0.005;
+  const v = [...P, ...Q], t = [1, 1, 1, 1, 0.1, 0.1, 0.1, 0.1];
+  const idx = [0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7];
+  const pos = [], aT = [];
+  for (const i of idx) { pos.push(v[i].x, v[i].y, v[i].z); aT.push(t[i]); }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('aT', new THREE.Float32BufferAttribute(aT, 1));
+  g.computeVertexNormals();
+  const o = new THREE.Mesh(g, shaftMat); o.renderOrder = 5; o.frustumCulled = false;
+  scene.add(o); shafts.push({ P, Q });
+}
+for (const s of META.shafts) shaft(s);
+const DUST = 380, dustPos = new Float32Array(DUST * 3), dustSeed = new Float32Array(DUST * 4);
+let rs = 321; const rnd = () => (rs = (rs * 16807) % 2147483647) / 2147483647;
+for (let i = 0; i < DUST; i++) {
+  const s = shafts[i % shafts.length], u = rnd(), v = rnd(), w = rnd();
+  const a = s.P[0].clone().lerp(s.P[1], u), b = s.P[3].clone().lerp(s.P[2], u), p = a.lerp(b, v);
+  const d = p.clone().addScaledVector(sunDir, -(p.y - FL) / sunDir.y);
+  p.lerp(d, w * 0.95);
+  dustSeed.set([p.x, p.y, p.z, rnd() * 100], i * 4);
+}
+const dot = (() => { const c = document.createElement('canvas'); c.width = c.height = 32; const g = c.getContext && c.getContext('2d'); if (!g) return null;
+  const gr = g.createRadialGradient(16, 16, 0, 16, 16, 16); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, 32, 32);
+  return new THREE.CanvasTexture(c); })();
+const dustGeo = new THREE.BufferGeometry(); dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
+const dust = new THREE.Points(dustGeo, new THREE.PointsMaterial({ map: dot, color: 0xffd9a8, size: 0.012, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending }));
+dust.frustumCulled = false; scene.add(dust);
+
+// ---------------------------------------------------------------
+// 조작: 왼쪽 손가락 = 걷기, 오른쪽 손가락 = 둘러보기 (1인칭 시험판과 같음)
+// ---------------------------------------------------------------
+const P = { x: 1.65, z: -0.95, yaw: 2.42, pitch: -0.06, bob: 0, vx: 0, vz: 0 };
+const input = { mx: 0, mz: 0 }, keys = {};
+const joy = $('joy'), knob = joy.firstElementChild;
+let moveId = null, lookId = null, mOrigin = null, lLast = null, moved = false;
+const canvasEl = renderer.domElement, JR = 48;
+function hideHint() { if (!moved) { moved = true; $('hint').style.opacity = 0; } }
+canvasEl.addEventListener('pointerdown', e => {
+  e.preventDefault();
+  try { canvasEl.setPointerCapture(e.pointerId); } catch (_) {}
+  const left = e.clientX < innerWidth * 0.5;
+  if (e.pointerType !== 'mouse' && left && moveId === null) {
+    moveId = e.pointerId; mOrigin = [e.clientX, e.clientY];
+    joy.style.left = e.clientX + 'px'; joy.style.top = e.clientY + 'px'; joy.style.display = 'block'; knob.style.transform = '';
+  } else if (lookId === null) { lookId = e.pointerId; lLast = [e.clientX, e.clientY]; }
+});
+canvasEl.addEventListener('pointermove', e => {
+  if (e.pointerId === moveId) {
+    let dx = e.clientX - mOrigin[0], dy = e.clientY - mOrigin[1];
+    const l = Math.hypot(dx, dy); if (l > JR) { dx *= JR / l; dy *= JR / l; }
+    knob.style.transform = `translate(${dx}px,${dy}px)`;
+    input.mx = dx / JR; input.mz = dy / JR;
+    if (l > 8) hideHint();
+  } else if (e.pointerId === lookId) {
+    const sens = e.pointerType === 'mouse' ? 0.0042 : 0.0058;
+    P.yaw -= (e.clientX - lLast[0]) * sens; P.pitch -= (e.clientY - lLast[1]) * sens;
+    P.pitch = Math.max(-1.25, Math.min(1.15, P.pitch));
+    lLast = [e.clientX, e.clientY]; hideHint();
+  }
+});
+function endPtr(e) {
+  if (e.pointerId === moveId) { moveId = null; input.mx = input.mz = 0; joy.style.display = 'none'; }
+  if (e.pointerId === lookId) lookId = null;
+}
+canvasEl.addEventListener('pointerup', endPtr); canvasEl.addEventListener('pointercancel', endPtr); canvasEl.addEventListener('lostpointercapture', endPtr);
+addEventListener('keydown', e => { keys[e.code] = true; });
+addEventListener('keyup', e => { keys[e.code] = false; });
+addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
+document.addEventListener('gesturestart', e => e.preventDefault());
+
+const solids = META.solids, RAD = 0.24, BOUND = META.bound;
+function collide(nx, nz) {
+  for (let it = 0; it < 3; it++) {
+    for (const [x0, z0, x1, z1] of solids) {
+      const cx = Math.max(x0, Math.min(nx, x1)), cz = Math.max(z0, Math.min(nz, z1));
+      const dx = nx - cx, dz = nz - cz, d2 = dx * dx + dz * dz;
+      if (d2 >= RAD * RAD) continue;
+      if (d2 > 1e-9) { const d = Math.sqrt(d2), push = RAD - d; nx += dx / d * push; nz += dz / d * push; }
+      else {
+        const o = [[nx - x0 + RAD, -1, 0], [x1 - nx + RAD, 1, 0], [nz - z0 + RAD, 0, -1], [z1 - nz + RAD, 0, 1]].sort((a, b) => a[0] - b[0])[0];
+        nx += o[1] * o[0]; nz += o[2] * o[0];
+      }
+    }
+  }
+  return [Math.max(BOUND[0], Math.min(BOUND[2], nx)), Math.max(BOUND[1], Math.min(BOUND[3], nz))];
+}
+function floorY(x, z) { return z > 2.3 ? FL - 0.005 : FL; }
+function update(dt) {
+  let mx = input.mx, mz = input.mz;
+  if (keys.KeyW || keys.ArrowUp) mz -= 1; if (keys.KeyS || keys.ArrowDown) mz += 1;
+  if (keys.KeyA) mx -= 1; if (keys.KeyD) mx += 1;
+  if (keys.ArrowLeft) P.yaw += dt * 1.8; if (keys.ArrowRight) P.yaw -= dt * 1.8;
+  const ml = Math.hypot(mx, mz); if (ml > 1) { mx /= ml; mz /= ml; }
+  if (ml > 0.05) hideHint();
+  const SPEED = 1.5, s = Math.sin(P.yaw), c = Math.cos(P.yaw);
+  const tvx = (mx * c + mz * s) * SPEED, tvz = (-mx * s + mz * c) * SPEED;
+  const a = Math.min(1, dt * 10); P.vx += (tvx - P.vx) * a; P.vz += (tvz - P.vz) * a;
+  [P.x, P.z] = collide(P.x + P.vx * dt, P.z + P.vz * dt);
+  const sp = Math.hypot(P.vx, P.vz);
+  P.bob += dt * sp * 6.5;
+  const bob = reduce ? 0 : Math.sin(P.bob) * 0.02 * Math.min(1, sp / SPEED);
+  camera.position.set(P.x, floorY(P.x, P.z) + EYE + bob, P.z);
+  camera.rotation.set(P.pitch, P.yaw, 0);
+  const t = performance.now() * 0.001;
+  for (let i = 0; i < DUST; i++) {
+    const o = i * 4, ph = dustSeed[o + 3];
+    dustPos[i * 3] = dustSeed[o] + Math.sin(t * 0.13 + ph) * 0.12;
+    dustPos[i * 3 + 1] = dustSeed[o + 1] + Math.sin(t * 0.09 + ph * 1.7) * 0.1;
+    dustPos[i * 3 + 2] = dustSeed[o + 2] + Math.cos(t * 0.11 + ph * 0.6) * 0.12;
+  }
+  dustGeo.attributes.position.needsUpdate = true;
+  shaftMat.uniforms.uTime.value = t;
+}
+
+function resize() {
+  const w = H ? H.w : innerWidth, h = H ? H.h : innerHeight, aspect = w / h;
+  camera.aspect = aspect;
+  camera.fov = Math.max(52, Math.min(86, 2 * Math.atan(Math.tan(37.5 * Math.PI / 180) / aspect) * 180 / Math.PI));
+  camera.updateProjectionMatrix();
+  renderer.setSize(w, h, !H);
+  if (composer) { composer.setPixelRatio(DPR); composer.setSize(w, h); }
+}
+resize();
+addEventListener('resize', resize);
+window.visualViewport && visualViewport.addEventListener('resize', resize);
+if (!H) {
+  const g = $('grain').getContext('2d'), img = g.createImageData(128, 128);
+  for (let i = 0; i < img.data.length; i += 4) { const v = Math.random() * 255; img.data[i] = img.data[i + 1] = img.data[i + 2] = v; img.data[i + 3] = 255; }
+  g.putImageData(img, 0, 0); $('grain').style.width = '100%'; $('grain').style.height = '100%'; $('grain').style.imageRendering = 'pixelated';
+}
+
+function render() { if (composer) composer.render(); else renderer.render(scene, camera); }
+let last = performance.now(), first = true;
+function frame(now) {
+  const dt = Math.min(0.05, Math.max(0, (now - last) / 1000)); last = now;
+  update(dt); render();
+  if (first) { first = false; window.__bkStarted = true; msg.style.opacity = 0; setTimeout(() => { $('hint').style.opacity = moved ? 0 : 1; }, 300); setTimeout(hideHint, 6000); }
+  requestAnimationFrame(frame);
+}
+$('hint').style.opacity = 0;
+if (H) {
+  window.__bk = {
+    pose(x, z, yaw, pitch) { Object.assign(P, { x, z, yaw, pitch, vx: 0, vz: 0 }); update(0); },
+    render() { update(0); render(); }, renderer, scene, camera, stdMats,
+    stats() { let n = 0, t = 0; scene.traverse(o => { if (o.isMesh) { n++; t += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3; } }); return { meshes: n, tris: Math.round(t) }; }
+  };
+} else requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
