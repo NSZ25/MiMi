@@ -95,7 +95,7 @@ const camera = new THREE.PerspectiveCamera(60, 1, 0.05, 400);
 camera.rotation.order = 'YXZ';
 
 // 빛 번짐(블룸): 피피가 고른 처음 판의 빛을 쓰되 세기만 살짝 낮춤 (처음 판: 세기 0.5, 반경 0.6, 문턱 1.05)
-const BLOOM = { day: 0.32, night: 0.45, radius: 0.5, threshold: 1.15 };
+const BLOOM = { day: 0.18, night: 0.28, radius: 0.4, threshold: 1.35 };
 let composer = null, bloom = null;
 if (!HARNESS && renderer.capabilities.isWebGL2) {
   const rt = new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, samples: touchy ? 2 : 4 });
