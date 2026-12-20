@@ -22,7 +22,23 @@
 - `src/meta.py`: 재질 표, 걷기 충돌 상자, 해 방향, 빛 기둥 자리를 `room.json` 으로.
 - `index.html`: three.js 0.187. 실시간 조명·그림자 없이 구운 빛 + 질감 + 방 안에서 한 번 찍은 반사(바닥·칠·금박 윤기) + 약한 빛 번짐 + 빛 기둥·먼지.
 
-## 다시 굽는 법 (클라우드 컴퓨터에서)
+## 직접 짠 빛 굽기 (baker/)
+지금 올라간 빛 그림(lm/)은 블렌더 대신 직접 짠 C++ 프로그램 `baker/baker.cpp` 로 구운 거야.
+- 블렌더에서 모양만 꺼냄 (`baker/export_geo.py`), 재질은 평균 색만 씀 (피피 사진의 평균 색 포함)
+- 텍셀마다 반구로 광선 256번(마당 128번), 빛은 최대 5번 튕김. 해·하늘·튕긴 빛을 따로 계산해서 `<그룹>_sun / _sky / _bounce.f32` 로 따로도 저장함
+- 창호지는 '보이는 빛 / 종이색' 으로 구워서 페이지가 피피의 창호지 사진을 곱함. 블렌더 판과 같은 밝기가 되게 0.67배로 맞춤
+- 블렌더 판과 비교: 같은 밝기(가운데 값 99%), 얼룩(노이즈)은 더 적음. 4코어에서 방 안 약 15분, 창호지 약 10분, 마당 약 3분
+- 블렌더 판으로 돌아가려면: 이 커밋 전의 `lm/` 와 `room.json` (paperTex 없음) 을 쓰면 돼
+
+```
+g++ -O3 -march=native -std=c++17 -pthread baker/baker.cpp -o baker.bin
+python baker/export_geo.py <room_baked.blend> <작업폴더>   # 그다음 geo.json 의 사진 재질 평균 색을 바꿔 넣음
+./baker.bin <작업폴더> <작업폴더> Near 2048 256; ./baker.bin ... Paper 1024 256; ./baker.bin ... Far 1024 128
+python baker/to_exr.py <작업폴더> <exr폴더> Near:2048 Paper:1024:0.67 Far:1024
+python src/denoise.py <exr폴더> Near Paper Far; python src/encode.py <exr폴더> lm
+```
+
+## 블렌더로 다시 굽는 법 (처음 판)
 ```
 python src/textures.py tex
 python src/build.py build
