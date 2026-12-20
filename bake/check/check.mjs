@@ -50,7 +50,7 @@ await import(tmp + '?t=' + Date.now());
 const bk = globalThis.__bk;
 console.log(JSON.stringify(bk.stats()));
 for (const [name, [x, z, yaw, pitch]] of Object.entries(POSES)) {
-  bk.pose(x, z, yaw, pitch); bk.render();
+  bk.pose(x, z, yaw, pitch); if (bk.settle) bk.settle(); bk.render();
   const px = new Uint8Array(W * Hh * 4); gl.readPixels(0, 0, W, Hh, gl.RGBA, gl.UNSIGNED_BYTE, px);
   const png = new PNG({ width: W, height: Hh });
   for (let y = 0; y < Hh; y++) for (let x2 = 0; x2 < W * 4; x2++) png.data[y * W * 4 + x2] = px[(Hh - 1 - y) * W * 4 + x2];

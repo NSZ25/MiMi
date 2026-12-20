@@ -115,10 +115,15 @@ const DETAIL = {
   'wood_floor.jpg': { n: 'wood_floor_n.jpg', r: 'wood_floor_r.jpg', ns: 0.7, relief: 0.6 },
   'wood_light.jpg': { n: 'wood_post_n.jpg', ns: 0.35, relief: 0.3 },
   'plaster.jpg':    { n: 'plaster_n.jpg', ns: 0.9, relief: 0.6 },
-  'gold.jpg':       { n: 'gold_n.jpg', r: 'gold_r.jpg', ns: 0.4, relief: 0.3 }
+  'gold.jpg':       { n: 'gold_n.jpg', r: 'gold_r.jpg', ns: 0.4, relief: 0.3 },
+  // 피피가 만들어 준 질감 사진
+  'photo/tatami.jpg':  { n: 'photo/tatami_n.jpg', r: 'photo/tatami_r.jpg', ns: 0.8, relief: 0.6 },
+  'photo/plaster.jpg': { n: 'photo/plaster_n.jpg', ns: 0.8, relief: 0.5 },
+  'photo/floor.jpg':   { n: 'photo/floor_n.jpg', r: 'photo/floor_r.jpg', ns: 0.6, relief: 0.45 }
 };
 const texNames = [...new Set(Object.values(MATS).map(m => m.tex).filter(Boolean))];
 for (const t of [...texNames]) { const d = DETAIL[t]; if (d) { if (d.n && !texNames.includes(d.n)) texNames.push(d.n); if (d.r && !texNames.includes(d.r)) texNames.push(d.r); } }
+if (META.paperTex && !texNames.includes(META.paperTex)) texNames.push(META.paperTex);   // 창호지 사진 (직접 짠 굽기 판에서만: 빛 그림이 종이색을 뺀 값)
 const DATA_TEX = new Set(Object.values(DETAIL).flatMap(d => [d.n, d.r]).filter(Boolean));
 total = texNames.length + 4;
 const [gltf, lmNear, lmPaper, lmFar, ...albedo] = await Promise.all([
@@ -151,12 +156,32 @@ const REL_DIR = new V3(-0.25, 0.55, 0.8).normalize();   // 방 안으로 빛이 
 const lmChunk = THREE.ShaderChunk.lights_fragment_maps
   .replace('vec4 lightMapTexel = texture2D( lightMap, vLightMapUv );', decodeRelief)
   .replace('iblIrradiance += getIBLIrradiance( geometryNormal );', '');   // 주변광은 라이트맵에 이미 들어 있음
+// 마루·칠의 반사: 한 점에서 찍은 주변 모습을 방(상자) 모양에 맞춰 비춤 → 서 있는 자리에 따라 반사가 제자리에 맺힘
+const BOX_CODE = `
+  #ifdef BK_BOX
+  { vec3 rv = normalize( reflectVec ); vec3 ta = ( uBoxMax - vBkWorld ) / rv; vec3 tb = ( uBoxMin - vBkWorld ) / rv; vec3 tf = max( ta, tb );
+    float d = min( min( tf.x, tf.y ), tf.z ); reflectVec = vBkWorld + rv * d - uProbePos; }
+  #endif`;
+const envChunk = (() => {
+  const c = THREE.ShaderChunk.envmap_physical_pars_fragment, i = c.indexOf('getIBLRadiance');
+  const m = c.slice(i).match(/reflectVec = (inverseTransformDirection|transformDirectionByInverseViewMatrix)\( reflectVec, viewMatrix \);/);
+  if (i < 0 || !m) return c;
+  const j = i + m.index + m[0].length; return c.slice(0, j) + BOX_CODE + c.slice(j);
+})();
 function patchStd(m, relief = 0) {
   m.onBeforeCompile = sh => {
     sh.uniforms.uRelief = { value: relief }; sh.uniforms.uRelDir = { value: REL_DIR };
-    sh.fragmentShader = 'uniform float uRelief;\nuniform vec3 uRelDir;\n' + sh.fragmentShader.replace('#include <lights_fragment_maps>', lmChunk);
+    const b = m.userData.box;
+    let pre = 'uniform float uRelief;\nuniform vec3 uRelDir;\n';
+    if (b) {
+      sh.uniforms.uBoxMin = { value: b.min }; sh.uniforms.uBoxMax = { value: b.max }; sh.uniforms.uProbePos = { value: b.pos };
+      pre += '#define BK_BOX\nuniform vec3 uBoxMin;\nuniform vec3 uBoxMax;\nuniform vec3 uProbePos;\nvarying vec3 vBkWorld;\n';
+      sh.vertexShader = 'varying vec3 vBkWorld;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\nvBkWorld = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <envmap_physical_pars_fragment>', envChunk);
+    }
+    sh.fragmentShader = pre + sh.fragmentShader.replace('#include <lights_fragment_maps>', lmChunk);
   };
-  m.customProgramCacheKey = () => 'bk-std';
+  m.customProgramCacheKey = () => 'bk-std' + (m.userData.box ? m.userData.box.id : '');
 }
 function patchBasic(m) {
   m.onBeforeCompile = sh => { sh.fragmentShader = sh.fragmentShader.replace('vec4 lightMapTexel = texture2D( lightMap, vLightMapUv );', decode); };
@@ -166,7 +191,7 @@ const stdMats = [];
 function makeMat(name, lm) {
   const d = MATS[name] || { color: [0.5, 0.5, 0.5], rough: 0.7 };
   if (d.paper) {   // 창호지: 보이는 빛을 통째로 구워 둠
-    const m = new THREE.MeshBasicMaterial({ color: 0xffffff, lightMap: lm, lightMapIntensity: Math.PI, side: THREE.FrontSide });
+    const m = new THREE.MeshBasicMaterial({ color: 0xffffff, map: META.paperTex ? TEX[META.paperTex] : null, lightMap: lm, lightMapIntensity: Math.PI, side: THREE.FrontSide });
     patchBasic(m); return m;
   }
   const m = new THREE.MeshStandardMaterial({
@@ -216,19 +241,27 @@ gltf.scene.updateMatrixWorld(true);
   const sky = new THREE.Mesh(g, m); sky.frustumCulled = false; sky.renderOrder = -1; scene.add(sky);
 }
 
-// 반사: 방 한가운데서 한 번 찍어 둔 주변 모습을 반질반질한 바닥·칠·금박에 비춤
-{
+// 반사: 방 한가운데와 툇마루에서 한 번씩 찍어 둔 주변 모습을 마루·칠·금박에 비춤 (방 모양에 맞춰서)
+function capture(pos) {
   const rt = new THREE.WebGLCubeRenderTarget(256, { type: H ? THREE.FloatType : THREE.HalfFloatType, generateMipmaps: false });
-  const cc = new THREE.CubeCamera(0.05, 200, rt);
-  cc.position.set(0.0, FL + 1.1, 0.6);
-  scene.add(cc);
-  const tm = renderer.toneMapping; renderer.toneMapping = THREE.NoToneMapping;
-  cc.update(renderer, scene);
-  renderer.toneMapping = tm;
-  const pm = new THREE.PMREMGenerator(renderer);
-  const env = pm.fromCubemap(rt.texture).texture;
-  for (const m of stdMats) { m.envMap = env; m.needsUpdate = true; }
-  pm.dispose(); rt.dispose(); scene.remove(cc);
+  const cc = new THREE.CubeCamera(0.05, 200, rt); cc.position.copy(pos); scene.add(cc);
+  cc.update(renderer, scene); scene.remove(cc);
+  const pm = new THREE.PMREMGenerator(renderer); const env = pm.fromCubemap(rt.texture).texture; pm.dispose(); rt.dispose();
+  return env;
+}
+const PROBES = {
+  room:   { id: 'r', pos: new V3(0.0, FL + 1.1, 0.6), min: new V3(-2.7, FL, -2.25), max: new V3(2.7, CEIL, 2.25) },
+  engawa: { id: 'e', pos: new V3(0.0, FL + 0.9, 2.95), min: new V3(-3.4, 0.0, 2.3), max: new V3(3.4, 2.75, 10.0) }
+};
+const envRoom = capture(PROBES.room.pos), envEng = capture(PROBES.engawa.pos);
+const ENGAWA_MATS = new Set(['floor', 'eave']);
+for (const [k, m] of Object.entries(matCache)) {
+  if (!m.isMeshStandardMaterial) continue;
+  const [grp, name] = k.split(':');
+  if (grp === 'Far') { m.envMap = envEng; }
+  else if (ENGAWA_MATS.has(name)) { m.envMap = envEng; m.userData.box = PROBES.engawa; }
+  else { m.envMap = envRoom; m.userData.box = PROBES.room; }
+  m.needsUpdate = true;
 }
 
 // ---------------------------------------------------------------
@@ -423,6 +456,36 @@ function collide(nx, nz) {
   return [Math.max(BOUND[0], Math.min(BOUND[2], nx)), Math.max(BOUND[1], Math.min(BOUND[3], nz))];
 }
 function floorY(x, z) { return z > 2.3 ? FL - 0.005 : FL; }
+// 눈 적응: 밝은 창이나 마당을 보면 화면이 살짝 어두워지고, 어두운 안쪽을 보면 살짝 밝아짐 (천천히)
+const OPEN = [   // 바깥이 보이는 열린 곳: [축, 자리, a0, a1, y0, y1]
+  ['z', 2.25, -1.27, 1.27, FL, KM], ['x', -2.7, 1.19, 2.12, FL + 0.72, KM], ['z', 2.25, -2.7, 2.7, KM + 0.08, KM + 0.5]
+];
+let expo = EXPOSURE;
+const _f = new V3(), _r = new V3(), _u = new V3(), _d = new V3();
+function brightFrac() {
+  const o = camera.position;
+  if (o.z > 2.3) return 0.85;
+  camera.getWorldDirection(_f); _r.crossVectors(_f, camera.up).normalize(); _u.crossVectors(_r, _f);
+  let hit = 0, n = 0;
+  for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) {
+    _d.copy(_f).addScaledVector(_r, i * 0.22).addScaledVector(_u, j * 0.2).normalize(); n++;
+    let tmin = Infinity, face = -1;
+    const T = [[(2.7 - o.x) / _d.x, 0], [(-2.7 - o.x) / _d.x, 1], [(2.25 - o.z) / _d.z, 2], [(-2.25 - o.z) / _d.z, 3], [(CEIL - o.y) / _d.y, 4], [(FL - o.y) / _d.y, 5]];
+    for (const [t, f] of T) if (t > 0 && t < tmin) { tmin = t; face = f; }
+    const px = o.x + _d.x * tmin, py = o.y + _d.y * tmin, pz = o.z + _d.z * tmin;
+    for (const [ax, at, a0, a1, y0, y1] of OPEN) {
+      if (ax === 'z' && face === 2 && px > a0 && px < a1 && py > y0 && py < y1) { hit++; break; }
+      if (ax === 'x' && face === 1 && pz > a0 && pz < a1 && py > y0 && py < y1) { hit++; break; }
+    }
+  }
+  return hit / n;
+}
+function adapt(dt) {
+  if (dt <= 0) return;
+  const target = EXPOSURE * (1.1 - 0.32 * brightFrac());
+  const k = 1 - Math.exp(-dt / (target < expo ? 0.45 : 1.1));   // 밝은 쪽으로는 빨리, 어두운 쪽은 천천히 적응
+  expo += (target - expo) * k; renderer.toneMappingExposure = expo;
+}
 function update(dt) {
   let mx = input.mx, mz = input.mz;
   if (keys.KeyW || keys.ArrowUp) mz -= 1; if (keys.KeyS || keys.ArrowDown) mz += 1;
@@ -447,7 +510,8 @@ function update(dt) {
     dustPos[i * 3 + 2] = dustSeed[o + 2] + Math.cos(t * 0.11 + ph * 0.6) * 0.12;
   }
   dustGeo.attributes.position.needsUpdate = true;
-  }
+  camera.updateMatrixWorld(); adapt(dt);
+}
 
 function resize() {
   const w = H ? H.w : innerWidth, h = H ? H.h : innerHeight, aspect = w / h;
@@ -485,7 +549,7 @@ $('hint').style.opacity = 0;
 if (H) {
   window.__bk = {
     pose(x, z, yaw, pitch) { Object.assign(P, { x, z, yaw, pitch, vx: 0, vz: 0 }); update(0); },
-    render() { update(0); render(); }, renderer, scene, camera, stdMats,
+    render() { update(0); render(); }, settle() { for (let i = 0; i < 80; i++) update(0.05); }, renderer, scene, camera, stdMats,
     stats() { let n = 0, t = 0; scene.traverse(o => { if (o.isMesh) { n++; t += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3; } }); return { meshes: n, tris: Math.round(t) }; }
   };
 } else requestAnimationFrame(frame);
