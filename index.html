@@ -27,7 +27,7 @@ button[aria-pressed=true]{background:var(--accent);color:#fff;box-shadow:0 2px 0
 <style>
 #stage{flex:1;position:relative;overflow:hidden}
 #stage canvas{display:block;width:100%;height:100%;touch-action:none}
-#haze{position:absolute;inset:0;pointer-events:none;mix-blend-mode:screen;background:radial-gradient(ellipse 70% 60% at 22% 38%,rgba(255,224,176,.32),rgba(255,224,176,0) 70%);transition:opacity .8s}
+#haze{position:absolute;inset:0;pointer-events:none;mix-blend-mode:screen;background:radial-gradient(ellipse 70% 60% at 22% 38%,rgba(255,224,176,.32),rgba(255,224,176,0) 70%)}
 body.night #haze{opacity:.35;background:radial-gradient(ellipse 60% 50% at 50% 55%,rgba(255,180,110,.25),rgba(255,180,110,0) 70%)}
 #vig{position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse at 50% 45%,transparent 58%,rgba(90,56,30,.22))}
 body.night #vig{background:radial-gradient(ellipse at 50% 45%,transparent 45%,rgba(0,0,0,.55))}
@@ -156,7 +156,7 @@ scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffd8a8, 2.2);
 sun.position.set(-10, 5, 2.5);
 sun.castShadow = true;
-sun.shadow.mapSize.set(1024, 1024);
+sun.shadow.mapSize.set(2048, 2048);
 Object.assign(sun.shadow.camera, { left: -6.5, right: 6.5, top: 6.5, bottom: -6.5, near: 1, far: 30 });
 sun.shadow.bias = -0.0004;
 sun.shadow.normalBias = 0.015;
@@ -218,29 +218,29 @@ function genTex(w, h, fn, strength) {
   nx.putImageData(nimg, 0, 0);
   return { map, normal: finishTex(nc) };
 }
-function woodFn(A, B, s, fib = 0.32) {
+function woodFn(A, B, s) {
   return (u, v, col) => {
     const w1 = fbm(u * 6, v * 2, 6, 2, s, 4);
     let ring = 0.5 + 0.5 * Math.sin((u * 40 + w1 * 7) * Math.PI);
-    ring = ring * ring;
+    ring = ring * ring * ring;
     const fiber = vnoise(u * 256, v * 6, 256, 6, s + 5);
-    const t = Math.min(1, 0.55 * ring + fib * fiber + 0.2 * w1);
+    const t = Math.min(1, 0.5 * ring + 0.32 * fiber + 0.25 * w1);
     const c = mixC(A, B, t);
     col[0] = c[0]; col[1] = c[1]; col[2] = c[2];
-    return 1 - ring * 0.6 - fiber * fib;
+    return 1 - ring * 0.55 - fiber * 0.45;
   };
 }
 const TX = {
-  dark: genTex(512, 512, woodFn([122, 62, 44], [80, 38, 27], 3, 0.1), 0.9),
-  light: genTex(512, 512, woodFn([234, 208, 170], [214, 184, 142], 11, 0.08), 0.7),
+  dark: genTex(512, 512, woodFn([118, 80, 52], [56, 34, 20], 3), 2.2),
+  light: genTex(512, 512, woodFn([234, 206, 162], [196, 158, 108], 11), 1.6),
   plaster: genTex(512, 512, (u, v, col) => {
     const n = fbm(u * 8, v * 8, 8, 8, 21, 5);
     const sp = hash(Math.floor(u * 512), Math.floor(v * 512), 7);
-    const speck = sp > 0.995 ? 0.94 : 1;
-    const k = (0.97 + 0.04 * n) * speck;
-    col[0] = 242 * k; col[1] = 231 * k; col[2] = 213 * k;
-    return n * 0.5;
-  }, 0.5),
+    const speck = sp > 0.985 ? 0.75 : sp < 0.01 ? 1.08 : 1;
+    const k = (0.93 + 0.1 * n) * speck;
+    col[0] = 238 * k; col[1] = 226 * k; col[2] = 204 * k;
+    return n * 0.6 + (speck !== 1 ? 0.4 : 0);
+  }, 1.4),
   tatami: genTex(256, 512, (u, v, col) => {
     if (u < 0.075 || u > 0.925) {
       const st = Math.floor(v * 160) % 2 ? 1 : 0.86;
@@ -252,9 +252,9 @@ const TX = {
     const bump = Math.sin(fr * Math.PI);
     const rowv = hash(Math.floor(r), 3, 9) * 0.07;
     const n = fbm(u * 3, v * 6, 3, 6, 31, 3);
-    const warp = Math.abs(((u * 12) % 1) - 0.5) < 0.03 ? 0.94 : 1;
-    const k = (0.92 + 0.08 * bump + rowv * 0.6) * warp * (0.96 + n * 0.08);
-    col[0] = 206 * k; col[1] = 190 * k; col[2] = 134 * k;
+    const warp = Math.abs(((u * 12) % 1) - 0.5) < 0.03 ? 0.88 : 1;
+    const k = (0.86 + 0.18 * bump + rowv) * warp * (0.94 + n * 0.12);
+    col[0] = 196 * k; col[1] = 184 * k; col[2] = 124 * k;
     return bump * 0.8 + n * 0.2;
   }, 2.6)
 };
@@ -270,8 +270,8 @@ const rnd = () => (rs = (rs * 16807) % 2147483647) / 2147483647;
 
 // 창호지
 const paperTex = canvasTex(256, 256, (x, w, h) => {
-  x.fillStyle = '#fdf4e4'; x.fillRect(0, 0, w, h);
-  x.strokeStyle = 'rgba(170,150,120,.05)'; x.lineWidth = 1;
+  x.fillStyle = '#fbf5e8'; x.fillRect(0, 0, w, h);
+  x.strokeStyle = 'rgba(170,150,120,.08)'; x.lineWidth = 1;
   for (let i = 0; i < 160; i++) { const a = rnd() * 6.28, l = 6 + rnd() * 20, sx = rnd() * w, sy = rnd() * h; x.beginPath(); x.moveTo(sx, sy); x.quadraticCurveTo(sx + Math.cos(a) * l * 0.5 + 4, sy + Math.sin(a) * l * 0.5, sx + Math.cos(a) * l, sy + Math.sin(a) * l); x.stroke(); }
 });
 // 맹장지 소나무 그림
@@ -556,7 +556,6 @@ const backW = wallGroup([0, 1]);
   box(g, darkM, [ROOM, 0.085, 0.055], [0, 2.05, z + 0.027], null, 0.008).castShadow = false;
   caster(box(g, darkM, [ROOM + 0.3, 0.17, 0.15], [0, WH - 0.085, z], null, 0.01));
   for (const x of [-4, -2, 0.5, 4]) caster(box(g, darkM, [POST, WH, POST], [x, WH / 2, z + 0.03], null, 0.01));
-  box(g, lightM, [6.0, 0.5, 0.02], [-1.0, 0.25, z + 0.01], null, 0.004).castShadow = false;
   // 원형 창
   const cx = -0.75, cy = 1.4, r = 0.5;
   const rg = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 1.7), glowM);
@@ -625,7 +624,7 @@ const backW = wallGroup([0, 1]);
 const leftW = wallGroup([1, 0]);
 {
   const g = leftW, x = -HALF;
-  caster(box(g, lightM, [0.15, 0.72, ROOM + 0.3], [x - 0.075, -0.06, 0], null, 0.004));
+  caster(box(g, plasterM, [0.15, 0.72, ROOM + 0.3], [x - 0.075, -0.06, 0], null, 0.004));
   caster(box(g, darkM, [0.13, 0.05, ROOM], [x + 0.02, 0.3, 0], null, 0.006));
   caster(box(g, plasterM, [0.15, WH - 2.05, ROOM + 0.3], [x - 0.075, (WH + 2.05) / 2, 0], null, 0.004));
   caster(box(g, darkM, [0.07, 0.085, ROOM], [x + 0.03, 2.05, 0], null, 0.008));
@@ -638,14 +637,13 @@ const leftW = wallGroup([1, 0]);
       const cz = -4 + b * 2 + POST / 2 + pw / 2 + s * pw, px = x + (s ? 0.055 : 0.025);
       const pp = plane(g, paperM, pw - 0.02, ph - 0.02, [px - 0.008, (y0 + y1) / 2, cz], [0, Math.PI / 2, 0]);
       pp.castShadow = false;
-      bl.push([px, (y0 + y1) / 2, cz - pw / 2 + 0.024, 0.04, ph, 0.048], [px, (y0 + y1) / 2, cz + pw / 2 - 0.024, 0.04, ph, 0.048]);
-      bl.push([px, y0 + 0.035, cz, 0.04, 0.07, pw], [px, y1 - 0.03, cz, 0.04, 0.06, pw]);
-      for (let k = 1; k < 3; k++) bl.push([px, (y0 + y1) / 2, cz - pw / 2 + (pw / 3) * k, 0.035, ph, 0.03]);
-      for (let k = 1; k < 6; k++) bl.push([px, y0 + (ph / 6) * k, cz, 0.035, 0.03, pw]);
+      bl.push([px, (y0 + y1) / 2, cz - pw / 2 + 0.018, 0.03, ph, 0.036], [px, (y0 + y1) / 2, cz + pw / 2 - 0.018, 0.03, ph, 0.036]);
+      bl.push([px, y0 + 0.03, cz, 0.03, 0.06, pw], [px, y1 - 0.025, cz, 0.03, 0.05, pw]);
+      for (let k = 1; k < 4; k++) bl.push([px, (y0 + y1) / 2, cz - pw / 2 + (pw / 4) * k, 0.022, ph, 0.013]);
+      for (let k = 1; k < 10; k++) bl.push([px, y0 + (ph / 10) * k, cz, 0.022, 0.013, pw]);
     }
   }
-  caster(bars(g, darkM, bl));
-  // 창 주변이 뽀얗게 번지는 빛
+  caster(bars(g, lightM, bl));
   for (let b = 0; b < 4; b++) {
     const gp = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 2.6), glowM);
     gp.position.set(x + 0.12, 1.17, -3 + b * 2);
@@ -786,9 +784,9 @@ function bZataku(g) {
     mesh(g, cup, cupM, [x, 0.4, z]);
     mesh(g, new THREE.CircleGeometry(0.029, 20), mat(0x8a7a3c, 0.2), [x, 0.435, z], [-Math.PI / 2, 0, 0]);
   });
-  zabuton(g, 0xc9a882, 0, 0.85);
-  zabuton(g, 0xc9a882, 0, -0.85);
-  zabuton(g, 0x7a3a2e, 1.05, 0, Math.PI / 2);
+  zabuton(g, 0x2f3646, 0, 0.85);
+  zabuton(g, 0x2f3646, 0, -0.85);
+  zabuton(g, 0x6e3b32, 1.05, 0, Math.PI / 2);
 }
 function bDesk(g) {
   box(g, lacqM, [1.4, 0.04, 0.42], [0, 0.33, 0], null, 0.012);
@@ -798,7 +796,7 @@ function bDesk(g) {
   cyl(g, mat(0x8a6a4a, 0.6), 0.006, 0.2, [0.44, 0.36, -0.12], [0, 0, Math.PI / 2]);
   mesh(g, new THREE.ConeGeometry(0.008, 0.04, 10), blackM, [0.33, 0.36, -0.12], [0, 0, Math.PI / 2]);
   box(g, mat(0x3a3530, 0.4), [0.1, 0.02, 0.03], [0.08, 0.362, 0.16], null, 0.004);
-  zabuton(g, 0xc9a882, 0, 0.62);
+  zabuton(g, 0x2f3646, 0, 0.62);
 }
 function bFuton(g) {
   box(g, mat(0xf4f0e8, 0.95), [0.98, 0.1, 1.95], [0, 0.05, 0], null, 0.05);
@@ -814,8 +812,8 @@ function bShelf(g) {
   box(g, darkM, [1.4, 0.86, 0.02], [0, 0.44, -0.21], null, 0.004);
   box(g, darkM, [1.4, 0.025, 0.42], [0, 0.45, 0], null, 0.006);
   for (const y of [0.24, 0.67]) {
-    box(g, lightM, [0.68, 0.4, 0.02], [-0.35, y, 0.21], null, 0.006);
-    mesh(g, new THREE.TorusGeometry(0.03, 0.008, 8, 20), mat(0x2a2622, 0.4), [-0.08, y, 0.225]);
+    box(g, lacqM, [0.68, 0.4, 0.02], [-0.35, y, 0.21], null, 0.006);
+    mesh(g, new THREE.CircleGeometry(0.018, 14), blackM, [-0.08, y, 0.222]);
   }
   const bc = [0x5a6650, 0xd8c3a0, 0x4b5872, 0x9a5a42, 0xe9e2d2, 0x6a4a3a];
   let n = 0;
