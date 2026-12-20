@@ -42,27 +42,23 @@ h1{margin:0;font-size:32px;line-height:1.05;font-weight:400;margin-right:auto}
 .bub::after{content:"";position:absolute;left:50%;bottom:-5px;margin-left:-5px;border:5px solid transparent;border-bottom:0;border-top-color:#fff}
 #toast{position:absolute;left:50%;top:12px;transform:translateX(-50%);background:var(--ink);color:#fff;padding:8px 16px;border-radius:999px;font-size:15px;opacity:0;transition:opacity .25s;pointer-events:none;white-space:nowrap}
 #toast.on{opacity:1}
-#sample{position:absolute;right:12px;bottom:8px;font-size:13px;color:var(--soft);pointer-events:none}
+#tag{position:absolute;left:0;top:0;display:none;background:#fffaf2;border-radius:14px;padding:8px 12px;box-shadow:0 4px 14px #4a33201f;pointer-events:none;font-size:14px;min-width:132px}
+#tag b{display:flex;align-items:center;gap:6px;font-weight:400;font-size:16px}
+#tag em{display:block;font-style:normal;color:var(--soft);font-size:13px;margin:1px 0 4px}
+#tag .bar{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--soft)}
+#tag .bar span{width:34px}
+#tag .bar i{flex:1;height:7px;border-radius:99px;background:#efe5d6;overflow:hidden}
+#tag .bar s{display:block;height:100%;border-radius:99px;background:var(--accent)}
+#tag .bar + .bar s{background:#7f9564}
+#sample{position:absolute;right:12px;bottom:max(8px,env(safe-area-inset-bottom));font-size:13px;color:var(--soft);pointer-events:none}
 </style>
 <div id="stage">
   <div id="msg">방 불 켜는 중…</div>
   <div id="toast"></div>
-  <span id="sample">시안 · 한 손가락으로 돌리기, 두 손가락으로 확대</span>
+  <div id="tag"></div>
+  <span id="sample">시안 · 빈 곳을 끌면 돌리기, 캐릭터를 끌면 들어서 옮기기</span>
 </div>
 
-<style>
-#panel{background:var(--card);border-radius:22px 22px 0 0;padding:14px 16px 22px;box-shadow:0 -4px 18px #6b4f3415;min-height:150px}
-.hint{margin:0 0 10px;color:var(--soft);font-size:15px}
-.hint b{color:var(--ink);font-weight:400}
-.row{display:flex;flex-wrap:wrap;gap:8px}
-.who{display:flex;align-items:center;gap:8px;font-size:20px;margin-bottom:8px}
-.who #doing{margin-left:auto;font-size:15px;color:var(--soft)}
-.bars{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin-bottom:12px;font-size:14px;color:var(--soft)}
-.bars i{display:block;height:10px;border-radius:99px;background:#efe5d6;margin-top:4px;overflow:hidden}
-.bars s{display:block;height:100%;border-radius:99px;background:var(--accent);transition:width .3s}
-.bars label:last-child s{background:#7f9564}
-</style>
-<section id="panel" aria-live="polite"></section>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
@@ -70,7 +66,7 @@ h1{margin:0;font-size:32px;line-height:1.05;font-weight:400;margin-right:auto}
 <script>
 {
 const $ = id => document.getElementById(id);
-const stage = $('stage'), msg = $('msg'), panel = $('panel');
+const stage = $('stage'), msg = $('msg');
 
 if (!window.THREE || !THREE.OrbitControls) {
   msg.textContent = '3D를 불러오지 못했어. 새로고침해 줘!';
@@ -613,7 +609,7 @@ function buildChar(o) {
 const chars = CH.map((c, n) => {
   const s = (saved.chars || [])[n] || {};
   const o = { ...c, x: STARTS[n][0], z: STARTS[n][1], y: 0, head: n * 1.5, want: n * 1.5, path: [], state: 'idle',
-    wait: 1 + n * 0.8, f: null, act: null, t: 0, e: s.e ?? 72 - n * 6, m: s.m ?? 64 + n * 5, seed: n * 2.3, lie: false };
+    wait: 1 + n * 0.8, f: null, act: null, t: 0, e: s.e ?? 72 - n * 6, m: s.m ?? 64 + n * 5, seed: n * 2.3, lie: false, ty: 0, hop: 0, land: 0 };
   buildChar(o);
   return o;
 });
@@ -622,7 +618,9 @@ let studyMin = saved.study || 0;
 function release(c) {
   if (c.state === 'act' && c.f && c.f.type.seat) [c.x, c.z] = local(c.f, c.f.type.spot);
   if (c.f && c.f.user === c) c.f.user = null;
-  c.f = null; c.act = null; c.y = 0; c.lie = false;
+  c.f = null; c.act = null; c.lie = false;
+  if (c.state === 'act') c.y = 0;
+  c.ty = 0;
 }
 function walkTo(c, x, z) {
   release(c);
@@ -630,9 +628,8 @@ function walkTo(c, x, z) {
   c.path = findPath(c.x, c.z, x, z);
   c.state = 'walk';
 }
-function goTo(c, f, quiet) {
-  if (f.user && f.user !== c) { if (!quiet) toast(`${f.type.name}는 누가 쓰는 중이야`); return false; }
-  if (c.f === f && c.state === 'act') return true;
+function goTo(c, f) {
+  if (f.user && f.user !== c) return false;
   release(c);
   f.user = c; c.f = f;
   const [sx, sz] = local(f, f.type.spot);
@@ -647,26 +644,24 @@ function arrive(c) {
     c.state = 'act';
     c.act = f.type.act;
     c.t = ACTS[c.act].dur;
-    if (f.type.seat) { [c.x, c.z] = local(f, f.type.seat); c.y = f.type.sitY; }
+    if (f.type.seat) { [c.x, c.z] = local(f, f.type.seat); c.ty = f.type.sitY; }
     c.lie = !!f.type.lie;
     const a = f.rot * Math.PI / 2;
     c.want = f.type.face === 'out' ? a : a + Math.PI;
     if (c.lie) c.head = c.want;
   } else { c.f = null; c.state = 'idle'; c.wait = 2 + Math.random() * 3; }
-  if (sel === c) renderPanel();
 }
 function stopAct(c) {
   release(c);
   c.state = 'idle';
   c.wait = 2 + Math.random() * 3;
-  if (sel === c) renderPanel();
 }
 function think(c) {
   const opts = c.e < 35 ? ['rest', 'tea', 'bath'] : c.m < 40 ? ['read', 'water', 'tea', 'bath'] : ['study', 'study', 'read', 'water', 'bath', 'wander', 'wander'];
   const a = opts[Math.random() * opts.length | 0];
   if (a !== 'wander') {
     const fs = furn.filter(f => f.type.act === a && !f.user);
-    if (fs.length && goTo(c, fs[Math.random() * fs.length | 0], true)) return;
+    if (fs.length && goTo(c, fs[Math.random() * fs.length | 0])) return;
   }
   for (let k = 0; k < 30; k++) {
     const i = Math.random() * N | 0, j = Math.random() * N | 0;
@@ -675,76 +670,49 @@ function think(c) {
   c.wait = 2;
 }
 
-// ---------- 선택 표시 ----------
-const ring = new THREE.Mesh(new THREE.RingGeometry(0.36, 0.45, 40), new THREE.MeshBasicMaterial({ color: 0xb8613d, transparent: true, opacity: 0.9, depthWrite: false }));
+// ---------- 표시 ----------
+const ring = new THREE.Mesh(new THREE.RingGeometry(0.32, 0.42, 40), new THREE.MeshBasicMaterial({ color: 0xb8613d, transparent: true, opacity: 0.9, depthWrite: false }));
 ring.rotation.x = -Math.PI / 2; ring.visible = false; ring.renderOrder = 3;
 scene.add(ring);
-const pad = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ color: 0xb8613d, transparent: true, opacity: 0.3, depthWrite: false }));
+const pad = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ color: 0x7fa05a, transparent: true, opacity: 0.35, depthWrite: false }));
 pad.rotation.x = -Math.PI / 2; pad.visible = false; pad.renderOrder = 3;
 scene.add(pad);
 
-// ---------- 화면 UI ----------
-let sel = null, deco = false, fsel = null;
+let deco = false, drag = null;
 const toastEl = $('toast');
 let toastT = 0;
 function toast(t) {
   toastEl.textContent = t;
   toastEl.classList.add('on');
   clearTimeout(toastT);
-  toastT = setTimeout(() => toastEl.classList.remove('on'), 1800);
+  toastT = setTimeout(() => toastEl.classList.remove('on'), 2200);
 }
-function renderPanel() {
-  if (deco) {
-    panel.innerHTML = fsel
-      ? `<p class="hint"><b>${fsel.type.name}</b> 골랐어 · 바닥을 눌러서 옮겨 봐</p>
-         <div class="row"><button data-k="rot">돌리기</button><button data-k="unsel">다른 가구</button><button data-k="deco" class="main">꾸미기 끝</button></div>`
-      : `<p class="hint">옮기고 싶은 가구를 눌러 봐</p><div class="row"><button data-k="deco" class="main">꾸미기 끝</button></div>`;
-    return;
-  }
-  if (sel) {
-    panel.innerHTML = `<div class="who"><span class="dot" style="background:${hex(sel.c)}"></span>${sel.name}<span id="doing"></span></div>
-      <div class="bars"><label>에너지<i><s id="be"></s></i></label><label>기분<i><s id="bm"></s></i></label></div>
-      <div class="row">${Object.entries(ACTS).map(([k, a]) => `<button data-a="${k}">${a.btn}</button>`).join('')}<button data-k="free" class="main">놓아주기</button></div>
-      <p class="hint" style="margin:10px 0 0">바닥을 누르면 거기로 걸어가고, 가구를 누르면 그걸 써</p>`;
-    updBars();
-    return;
-  }
-  panel.innerHTML = `<p class="hint">캐릭터를 골라서 시켜 봐 · 가만두면 알아서 놀아</p>
-    <div class="row">${chars.map((c, n) => `<button data-c="${n}"><span class="dot" style="background:${hex(c.c)}"></span>${c.name}</button>`).join('')}</div>`;
+const tagEl = $('tag');
+let tagChar = null, tagT = 0;
+const doingText = c => c.state === 'held' ? '대롱대롱' : c.state === 'act' ? ACTS[c.act].label : c.state === 'walk' ? '걷는 중' : '빈둥빈둥';
+function showTag(c) {
+  tagChar = c; tagT = 3;
+  tagEl.innerHTML = `<b><span class="dot" style="background:${hex(c.c)}"></span>${c.name}</b><em class="dg"></em>
+    <span class="bar"><span>에너지</span><i><s class="be"></s></i></span><span class="bar"><span>기분</span><i><s class="bm"></s></i></span>`;
+  tagEl.style.display = 'block';
+  updTag();
 }
-const doingText = c => c.state === 'act' ? ACTS[c.act].label : c.state === 'walk' ? '걷는 중' : '빈둥빈둥';
-function updBars() {
+function updTag() {
+  if (!tagChar) return;
+  tagEl.querySelector('.dg').textContent = doingText(tagChar);
+  tagEl.querySelector('.be').style.width = tagChar.e + '%';
+  tagEl.querySelector('.bm').style.width = tagChar.m + '%';
+}
+function updStat() {
   const fmt = Math.floor(studyMin);
   $('study').textContent = fmt >= 60 ? `${fmt / 60 | 0}시간 ${fmt % 60}분` : `${fmt}분`;
-  if (!sel || deco) return;
-  const be = $('be'), bm = $('bm'), dg = $('doing');
-  if (be) be.style.width = sel.e + '%';
-  if (bm) bm.style.width = sel.m + '%';
-  if (dg) dg.textContent = doingText(sel);
 }
-panel.addEventListener('click', e => {
-  const b = e.target.closest('button');
-  if (!b) return;
-  if (b.dataset.c) { sel = chars[+b.dataset.c]; renderPanel(); return; }
-  if (b.dataset.a) {
-    const fs = furn.filter(f => f.type.act === b.dataset.a);
-    const f = fs.find(f => !f.user || f.user === sel) || fs[0];
-    if (f) goTo(sel, f);
-    return;
-  }
-  const k = b.dataset.k;
-  if (k === 'free') { sel.wait = 1; sel = null; renderPanel(); }
-  if (k === 'deco') toggleDeco();
-  if (k === 'unsel') { fsel = null; renderPanel(); }
-  if (k === 'rot' && fsel) tryMove(fsel, fsel.i, fsel.j, (fsel.rot + 1) % 4, '돌릴 자리가 없어');
-});
 const decoBtn = $('deco');
 function toggleDeco() {
   deco = !deco;
-  sel = null; fsel = null;
   decoBtn.setAttribute('aria-pressed', String(deco));
-  decoBtn.textContent = deco ? '꾸미는 중' : '꾸미기';
-  renderPanel();
+  decoBtn.textContent = deco ? '꾸미기 끝' : '꾸미기';
+  if (deco) toast('가구를 끌어서 옮기고, 톡 누르면 돌아가');
 }
 decoBtn.addEventListener('click', toggleDeco);
 function goHome() { controls.target.set(0, 0.8, 0); camera.position.copy(controls.target).addScaledVector(HOME_DIR, homeDist); controls.update(); }
@@ -759,13 +727,15 @@ function canPlace(f, i, j, rot) {
     return i + fw <= o.i || o.i + ow <= i || j + fd <= o.j || o.j + od <= j;
   });
 }
+function spotOk(f, i, j, rot) {
+  if (!f.type.spot) return true;
+  const [cx, cz] = centerOf(f.type, i, j, rot);
+  const [sx, sz] = localAt(cx, cz, rot, f.type.spot);
+  return Math.abs(sx) < HALF - 0.1 && Math.abs(sz) < HALF - 0.1;
+}
 function tryMove(f, i, j, rot, fail) {
-  if (!canPlace(f, i, j, rot)) { toast(fail || '거긴 자리가 없어'); return; }
-  if (f.type.spot) {
-    const [cx, cz] = centerOf(f.type, i, j, rot);
-    const [sx, sz] = localAt(cx, cz, rot, f.type.spot);
-    if (Math.abs(sx) > HALF - 0.1 || Math.abs(sz) > HALF - 0.1) { toast('앞에 설 자리가 없어 · 돌려 봐'); return; }
-  }
+  if (!canPlace(f, i, j, rot)) { toast(fail || '거긴 자리가 없어'); place(f); return; }
+  if (!spotOk(f, i, j, rot)) { toast('앞에 설 자리가 없어 · 톡 눌러서 돌려 봐'); place(f); return; }
   if (f.user) { const u = f.user; release(u); u.state = 'idle'; u.wait = 1; }
   f.i = i; f.j = j; f.rot = rot;
   place(f);
@@ -773,41 +743,111 @@ function tryMove(f, i, j, rot, fail) {
   for (const c of chars) if (c.state === 'walk' && c.dest) c.path = findPath(c.x, c.z, c.dest[0], c.dest[1]);
 }
 
-// ---------- 터치 ----------
+// ---------- 들어서 옮기기 ----------
 const ray = new THREE.Raycaster(), ptr = new THREE.Vector2();
-const pickables = [floor, tatami, ...furn.map(f => f.g), ...chars.map(c => c.g)];
-function pick(e) {
+const floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), hitP = new THREE.Vector3();
+const charGroups = chars.map(c => c.g), furnGroups = furn.map(f => f.g);
+function aim(e) {
   const r = renderer.domElement.getBoundingClientRect();
   ptr.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
   ray.setFromCamera(ptr, camera);
-  for (const h of ray.intersectObjects(pickables, true)) {
-    const u = h.object.userData;
-    if (u.char || u.furn || u.floor) return { u, p: h.point };
-  }
+}
+function firstHit(list, key) {
+  for (const h of ray.intersectObjects(list, true)) { const v = h.object.userData[key]; if (v) return v; }
   return null;
 }
-let down = null;
-renderer.domElement.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY, performance.now()]; });
-renderer.domElement.addEventListener('pointerup', e => {
-  if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 8 || performance.now() - down[2] > 500) return;
-  const h = pick(e);
-  if (!h) return;
-  if (deco) {
-    if (h.u.furn) { fsel = h.u.furn; renderPanel(); return; }
-    if (h.u.floor && fsel) {
-      const [fw, fd] = dims(fsel);
-      const i = Math.round((h.p.x + HALF) / CELL - fw / 2), j = Math.round((h.p.z + HALF) / CELL - fd / 2);
-      tryMove(fsel, Math.max(0, Math.min(N - fw, i)), Math.max(0, Math.min(N - fd, j)), fsel.rot);
-    }
+function floorAt() {
+  if (!ray.ray.intersectPlane(floorPlane, hitP)) return null;
+  const lim = HALF - 0.2;
+  return [Math.max(-lim, Math.min(lim, hitP.x)), Math.max(-lim, Math.min(lim, hitP.z))];
+}
+stage.addEventListener('pointerdown', e => {
+  if (e.target !== renderer.domElement || !e.isPrimary || drag) return;
+  aim(e);
+  const c = firstHit(charGroups, 'char');
+  const f = !c && deco ? firstHit(furnGroups, 'furn') : null;
+  if (!c && !f) return;
+  controls.enabled = false;
+  drag = { c, f, sx: e.clientX, sy: e.clientY, id: e.pointerId, moved: false };
+}, true);
+addEventListener('pointermove', e => {
+  if (!drag || e.pointerId !== drag.id) return;
+  if (!drag.moved) { if (Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 7) return; drag.moved = true; startDrag(); }
+  aim(e);
+  moveDrag();
+});
+addEventListener('pointerup', e => { if (drag && e.pointerId === drag.id) endDrag(false); });
+addEventListener('pointercancel', e => { if (drag && e.pointerId === drag.id) endDrag(true); });
+
+function startDrag() {
+  const { c, f } = drag;
+  if (c) { release(c); c.state = 'held'; c.path = []; c.hx = c.x; c.hz = c.z; showTag(c); }
+  if (f) {
+    if (f.user) { const u = f.user; release(u); u.state = 'idle'; u.wait = 1; }
+    drag.ci = f.i; drag.cj = f.j; drag.ok = true;
+  }
+}
+function moveDrag() {
+  const p = floorAt(), { c, f } = drag;
+  if (c) {
+    if (p) { c.hx = p[0]; c.hz = p[1]; }
+    const o = firstHit(furnGroups, 'furn');
+    drag.over = o && o.type.act ? o : null;
+    if (drag.over) { const [sx, sz] = local(drag.over, drag.over.type.seat || drag.over.type.spot); ring.position.set(sx, 0.02, sz); }
+    else ring.position.set(c.hx, 0.02, c.hz);
+    ring.visible = true;
+  }
+  if (f && p) {
+    const [fw, fd] = dims(f);
+    const i = Math.max(0, Math.min(N - fw, Math.round((p[0] + HALF) / CELL - fw / 2)));
+    const j = Math.max(0, Math.min(N - fd, Math.round((p[1] + HALF) / CELL - fd / 2)));
+    drag.ci = i; drag.cj = j;
+    const [cx, cz] = centerOf(f.type, i, j, f.rot);
+    f.g.position.set(cx, 0.15, cz);
+    drag.ok = canPlace(f, i, j, f.rot) && spotOk(f, i, j, f.rot);
+    pad.material.color.set(drag.ok ? 0x7fa05a : 0xd0503c);
+    pad.scale.set(fw * CELL + 0.1, fd * CELL + 0.1, 1);
+    pad.position.set(cx, 0.016, cz);
+    pad.visible = true;
+  }
+}
+function dropFloor(c) {
+  const i = cellOf(c.hx), j = cellOf(c.hz);
+  if (blocked[j * N + i]) { const [a, b] = nearestFree(i, j); c.x = ctr(a); c.z = ctr(b); }
+  else { c.x = c.hx; c.z = c.hz; }
+  c.state = 'idle';
+  c.wait = 2.5 + Math.random() * 2;
+}
+function endDrag(cancel) {
+  const d = drag;
+  drag = null;
+  controls.enabled = true;
+  ring.visible = false; pad.visible = false;
+  if (!d.moved) {
+    if (cancel) return;
+    if (d.c) { d.c.hop = 0.5; showTag(d.c); }
+    else if (d.f) tryMove(d.f, d.f.i, d.f.j, (d.f.rot + 1) % 4, '돌릴 자리가 없어');
     return;
   }
-  if (h.u.char) { sel = h.u.char; renderPanel(); return; }
-  if (!sel) { if (h.u.furn) toast('먼저 캐릭터를 골라 줘'); return; }
-  if (h.u.furn) { if (h.u.furn.type.act) goTo(sel, h.u.furn); else toast(`${h.u.furn.type.name}은 장식이야`); return; }
-  const lim = HALF - 0.25;
-  walkTo(sel, Math.max(-lim, Math.min(lim, h.p.x)), Math.max(-lim, Math.min(lim, h.p.z)));
-});
-
+  if (d.c) {
+    const c = d.c, o = d.over;
+    if (o && !cancel && (!o.user || o.user === c)) {
+      o.user = c; c.f = o;
+      [c.x, c.z] = local(o, o.type.spot);
+      arrive(c);
+    } else {
+      if (o && !cancel) toast(`${o.type.name}는 누가 쓰는 중이야`);
+      dropFloor(c);
+    }
+    showTag(c);
+  }
+  if (d.f) {
+    const f = d.f;
+    if (!cancel && d.ok && (d.ci !== f.i || d.cj !== f.j)) tryMove(f, d.ci, d.cj, f.rot);
+    else { if (!cancel && !d.ok) toast('거긴 자리가 없어'); place(f); }
+    f.g.position.y = 0;
+  }
+}
 window.claude?.hot?.snapshot?.(() => ({
   furn: furn.map(f => ({ id: f.id, i: f.i, j: f.j, rot: f.rot })),
   chars: chars.map(c => ({ e: Math.round(c.e), m: Math.round(c.m) })),
@@ -856,32 +896,61 @@ function tick() {
         else { c.x += dx / d * sp; c.z += dz / d * sp; c.want = Math.atan2(dx, dz); }
       }
     }
-    if (c.state === 'idle' && sel !== c && !deco) { c.wait -= dt; if (c.wait <= 0) think(c); }
+    if (c.state === 'idle' && !deco) { c.wait -= dt; if (c.wait <= 0) think(c); }
+
+    // 들려 있을 때 / 떨어질 때
+    let swing = 0;
+    if (c.state === 'held') {
+      const vx = c.hx - c.x, vz = c.hz - c.z;
+      c.x += vx * Math.min(1, dt * 12); c.z += vz * Math.min(1, dt * 12);
+      c.y += (0.85 - c.y) * Math.min(1, dt * 10);
+      swing = Math.max(-0.6, Math.min(0.6, -vx * 1.2));
+      c.want = Math.atan2(camera.position.x - c.x, camera.position.z - c.z);
+    } else if (c.y > c.ty) {
+      const before = c.y;
+      c.y = Math.max(c.ty, c.y - 5 * dt);
+      if (c.y === c.ty && before - c.ty > 0.15) c.land = 0.3;
+    } else c.y = c.ty;
     c.head += wrap(c.want - c.head) * Math.min(1, dt * 10);
 
     const B = c.body;
     B.position.y = 0; B.rotation.set(0, 0, 0); B.scale.set(1, 1, 1);
     if (!reduce) {
-      if (c.state === 'walk') { const w = Math.sin(t * 11 + c.seed); B.position.y = Math.abs(w) * 0.07; B.rotation.z = w * 0.09; }
+      if (c.state === 'held') B.rotation.x = Math.sin(t * 14) * 0.12;
+      else if (c.state === 'walk') { const w = Math.sin(t * 11 + c.seed); B.position.y = Math.abs(w) * 0.07; B.rotation.z = w * 0.09; }
       else if (c.state === 'act') {
         if (c.act === 'study') B.rotation.x = Math.sin(t * 3 + c.seed) * 0.05 - 0.08;
         else if (c.act === 'rest' || c.act === 'bath') { const s = Math.sin(t * 1.5) * 0.03; B.scale.set(1 + s, 1 - s, 1 + s); }
         else B.rotation.z = Math.sin(t * 2.5 + c.seed) * 0.08;
       } else { const s = Math.sin(t * 2 + c.seed) * 0.02; B.scale.set(1 - s, 1 + s, 1 - s); }
+      if (c.hop > 0) { c.hop -= dt; B.position.y += Math.sin(Math.max(0, 1 - c.hop / 0.5) * Math.PI) * 0.35; }
+      if (c.land > 0) { c.land -= dt; const s = Math.sin(Math.max(0, c.land) / 0.3 * Math.PI) * 0.16; B.scale.set(1 + s, 1 - s, 1 + s); }
     }
-    const closed = (c.state === 'act' && (c.act === 'rest' || c.act === 'bath')) || (!reduce && (t + c.seed) % 4.3 < 0.12);
-    c.eyes.forEach(e => { e.scale.y = closed ? 0.2 : 1; });
+    const closed = (c.state === 'act' && (c.act === 'rest' || c.act === 'bath')) || (c.state !== 'held' && !reduce && (t + c.seed) % 4.3 < 0.12);
+    c.eyes.forEach(e => { e.scale.y = closed ? 0.2 : c.state === 'held' ? 1.25 : 1; });
     c.g.position.set(c.x, c.y, c.z);
-    c.g.rotation.set(c.lie ? -Math.PI / 2 : 0, c.head, 0);
+    c.g.rotation.set(c.lie ? -Math.PI / 2 : 0, c.head, swing);
     c.blob.position.set(c.x, 0.011, c.z);
-    c.blob.visible = c.y < 0.01;
+    c.blob.visible = c.ty < 0.01;
+    c.blob.scale.setScalar(1 - Math.min(0.5, c.y * 0.5));
 
-    const txt = c.state === 'act' ? ACTS[c.act].label : c.e < 20 ? '졸려…' : c.m < 20 ? '심심해…' : '';
+    const txt = c.state === 'held' ? '으앗!' : c.state === 'act' ? ACTS[c.act].label : c.e < 20 ? '졸려…' : c.m < 20 ? '심심해…' : '';
     if (txt !== c.bubText) { c.bubText = txt; c.bub.textContent = txt; c.bub.style.display = txt ? 'block' : 'none'; }
     if (txt) {
       tmp.set(c.x, c.y + (c.lie ? 0.7 : 1.4), c.z).project(camera);
       c.bub.style.transform = `translate(${(tmp.x + 1) / 2 * VW}px,${(1 - tmp.y) / 2 * VH}px) translate(-50%,-100%)`;
       c.bub.style.visibility = tmp.z < 1 ? 'visible' : 'hidden';
+    }
+  }
+  // 이름표 (캐릭터 발밑)
+  if (tagChar) {
+    if (tagChar.state === 'held') tagT = 3;
+    tagT -= dt;
+    if (tagT <= 0) { tagChar = null; tagEl.style.display = 'none'; }
+    else {
+      tmp.set(tagChar.x, Math.max(0, tagChar.y - 0.05), tagChar.z).project(camera);
+      tagEl.style.transform = `translate(${(tmp.x + 1) / 2 * VW}px,${(1 - tmp.y) / 2 * VH}px) translate(-50%,10px)`;
+      tagEl.style.opacity = Math.min(1, tagT * 2);
     }
   }
   // 목욕 김
@@ -894,23 +963,18 @@ function tick() {
       s.material.opacity = on && !reduce ? Math.sin(ph * Math.PI) * 0.35 : 0;
     });
   }
-  ring.visible = !!sel;
-  if (sel) ring.position.set(sel.x, 0.02, sel.z);
-  pad.visible = !!(deco && fsel);
-  if (pad.visible) { const [fw, fd] = dims(fsel); pad.scale.set(fw * CELL + 0.1, fd * CELL + 0.1, 1); pad.position.set(fsel.cx, 0.016, fsel.cz); }
-
   // 카메라 쪽 벽은 숨기기
   const ox = camera.position.x - controls.target.x, oz = camera.position.z - controls.target.z;
   for (const w of walls) w.g.visible = ox * w.n[0] + oz * w.n[1] > 0.3;
 
   barT -= dt;
-  if (barT <= 0) { barT = 0.25; updBars(); }
+  if (barT <= 0) { barT = 0.25; updStat(); updTag(); }
   controls.update();
   renderer.render(scene, camera);
   requestAnimationFrame(tick);
 }
 msg.remove();
-renderPanel();
+updStat();
 tick();
 }
 }
