@@ -96,7 +96,7 @@ const camera = new THREE.PerspectiveCamera(60, 1, 0.05, 400);
 camera.rotation.order = 'YXZ';
 
 // 빛 번짐(블룸): 피피가 고른 처음 판의 빛을 쓰되 세기만 살짝 낮춤 (처음 판: 세기 0.5, 반경 0.6, 문턱 1.05)
-const BLOOM = { day: 0.18, night: 0.28, radius: 0.4, threshold: 1.35 };
+const BLOOM = { day: 0.15, night: 0.28, radius: 0.4, threshold: 1.35 };
 let composer = null, bloom = null;
 if (!HARNESS && renderer.capabilities.isWebGL2) {
   // 아이폰에서 여러 겹 샘플(MSAA) 렌더타깃이 나무 무늬를 네모 블록처럼 깨뜨린 것 같아서 끄고, 대신 마지막에 FXAA로 계단 현상을 다듬음
@@ -475,7 +475,7 @@ const M = {
 const gp = (tex, rx, ox, ry = 1, oy = 0) => { const t = tex.clone(); t.repeat.set(rx, ry); t.offset.set(ox, oy); t.needsUpdate = true; return t; };
 // 창호지: 낮에는 바깥 햇빛에 뽀얗게 빛남
 function paperMat(day) { const m = std({ map: paperTex, emissiveMap: paperTex, emissive: lin(0xfff0d8), emissiveIntensity: 1, roughness: 0.9, side: THREE.DoubleSide }); m.userData.day = day; return m; }
-const paperS = paperMat(0.62), paperW = paperMat(0.7), paperE = paperMat(0.38), paperLamp = std({ map: paperTex, emissiveMap: paperTex, emissive: lin(0xffc27a), emissiveIntensity: 0, roughness: 0.9, side: THREE.DoubleSide });
+const paperS = paperMat(0.82), paperW = paperMat(0.85), paperE = paperMat(0.45), paperLamp = std({ map: paperTex, emissiveMap: paperTex, emissive: lin(0xffc27a), emissiveIntensity: 0, roughness: 0.9, side: THREE.DoubleSide });
 const papers = [paperS, paperW, paperE];
 const ranmaM = std({ map: ranmaTex, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.6, color: lin(0xd8c4ae) });
 
@@ -1313,7 +1313,7 @@ scene.traverse(o => { if (o.isMesh && o.material && o.material.isMeshStandardMat
 // =========================================================
 const C = (h) => new THREE.Color(h);
 const DAY = {
-  sun: 14, sunC: C(0xffc285), hemi: 0.14, hemiS: C(0xffe6c4), hemiG: C(0x5a3e28), out: new THREE.Color(0.78, 0.78, 0.82),
+  sun: 12.5, sunC: C(0xffc285), hemi: 0.14, hemiS: C(0xffe6c4), hemiG: C(0x5a3e28), out: new THREE.Color(0.72, 0.72, 0.76),
   top: new THREE.Color(0.28, 0.46, 0.78), hor: new THREE.Color(1.25, 0.98, 0.72), skySun: new THREE.Color(1.6, 1.15, 0.7), fog: C(0xdcc6a2), exp: 1.0, paper: 1, bounce: 1.6, rect: 1, shaft: 1, lamp: 0
 };
 const NIGHT = {
