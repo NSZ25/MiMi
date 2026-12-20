@@ -43,6 +43,10 @@ setTimeout(function () { if (!window.__fpStarted) { var m = document.getElementB
 </script>
 <script type="module">
 import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
@@ -74,7 +78,7 @@ const EYE = 0.95;           // 모찌 눈높이
 // =========================================================
 const renderer = HARNESS
   ? new THREE.WebGLRenderer({ canvas: HARNESS.canvas, context: HARNESS.gl, antialias: false })
-  : new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+  : new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
 const DPR = Math.min(devicePixelRatio || 1, touchy ? 1.6 : 2);
 renderer.setPixelRatio(DPR);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -90,7 +94,17 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(60, 1, 0.05, 400);
 camera.rotation.order = 'YXZ';
 
-// 빛 번짐(블룸) 후처리는 아이폰에서 화면이 하얗게 날아가서 뺐음. 미리보기와 같은 방식으로 바로 그림.
+// 빛 번짐(블룸): 피피가 고른 처음 판의 빛을 쓰되 세기만 살짝 낮춤 (처음 판: 세기 0.5, 반경 0.6, 문턱 1.05)
+const BLOOM = { day: 0.32, night: 0.45, radius: 0.5, threshold: 1.15 };
+let composer = null, bloom = null;
+if (!HARNESS && renderer.capabilities.isWebGL2) {
+  const rt = new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, samples: touchy ? 2 : 4 });
+  composer = new EffectComposer(renderer, rt);
+  composer.addPass(new RenderPass(scene, camera));
+  bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), BLOOM.day, BLOOM.radius, BLOOM.threshold);
+  composer.addPass(bloom);
+  composer.addPass(new OutputPass());
+}
 
 // =========================================================
 // 난수 · 노이즈 · 질감
@@ -888,14 +902,14 @@ andon(2.25, 1.6); andon(-2.25, -1.7); andon(-5.85, -1.65);
 const SUN_EL = 0.36, SUN_AZ = new THREE.Vector2(-0.48, 0.88).normalize();
 const sunDir = new V3(SUN_AZ.x * Math.cos(SUN_EL), Math.sin(SUN_EL), SUN_AZ.y * Math.cos(SUN_EL)).normalize();
 const shaftMat = new THREE.ShaderMaterial({
-  uniforms: { uCol: { value: new THREE.Color(1.0, 0.72, 0.42) }, uK: { value: 1 }, uTime: { value: 0 } },
+  uniforms: { uCol: { value: new THREE.Color(1.0, 0.72, 0.42) }, uK: { value: 1 }, uTime: { value: 0 }, uS: { value: composer ? 0.12 : 0.42 } },
   vertexShader: `varying vec3 vW; varying vec3 vN; varying float vT; attribute float aT;
     void main(){ vec4 w = modelMatrix * vec4(position,1.0); vW = w.xyz; vN = normalize(mat3(modelMatrix)*normal); vT = aT; gl_Position = projectionMatrix * viewMatrix * w; }`,
-  fragmentShader: `uniform vec3 uCol; uniform float uK; uniform float uTime; varying vec3 vW; varying vec3 vN; varying float vT;
+  fragmentShader: `uniform vec3 uCol; uniform float uK; uniform float uTime; uniform float uS; varying vec3 vW; varying vec3 vN; varying float vT;
     void main(){ vec3 V = normalize(cameraPosition - vW); float f = pow(abs(dot(normalize(vN), V)), 1.6);
       float n = 0.75 + 0.25 * sin(vW.x * 3.1 + vW.y * 1.7 + uTime * 0.4) * sin(vW.z * 2.3 - uTime * 0.3);
       float a = f * (0.25 + 0.75 * vT) * n * uK;
-      gl_FragColor = vec4(uCol * a * 0.42, 1.0); }`,
+      gl_FragColor = vec4(uCol * a * uS, 1.0); }`,
   transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide
 });
 const shafts = [];
@@ -1242,6 +1256,7 @@ const me = new THREE.Group(); me.userData.dyn = true; scene.add(me);
 // =========================================================
 const halos = [];
 function halo(x, y, z, sx, sy, col, day, night) {
+  if (composer) return null;   // 블룸이 있으면 빛 무리는 필요 없음
   const m = new THREE.SpriteMaterial({ map: softDot, color: col, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, opacity: 0, fog: false });
   const sp = new THREE.Sprite(m); sp.position.set(x, y, z); sp.scale.set(sx, sy, 1); sp.renderOrder = 6; sp.userData.dyn = true;
   scene.add(sp); halos.push({ m, day, night }); return sp;
@@ -1295,7 +1310,7 @@ scene.traverse(o => { if (o.isMesh && o.material && o.material.isMeshStandardMat
 // =========================================================
 const C = (h) => new THREE.Color(h);
 const DAY = {
-  sun: 12.5, sunC: C(0xffc285), hemi: 0.14, hemiS: C(0xffe6c4), hemiG: C(0x5a3e28), out: new THREE.Color(0.62, 0.62, 0.66),
+  sun: 11, sunC: C(0xffc285), hemi: 0.14, hemiS: C(0xffe6c4), hemiG: C(0x5a3e28), out: new THREE.Color(0.62, 0.62, 0.66),
   top: new THREE.Color(0.28, 0.46, 0.78), hor: new THREE.Color(1.25, 0.98, 0.72), skySun: new THREE.Color(1.6, 1.15, 0.7), fog: C(0xdcc6a2), exp: 1.0, paper: 1, bounce: 1.6, rect: 1, shaft: 1, lamp: 0
 };
 const NIGHT = {
@@ -1324,6 +1339,7 @@ function applyMood(k) {
   shaftMat.uniforms.uK.value = 1 - k;
   dustMat.opacity = 0.9 * (1 - k); dust.visible = k < 0.99;
   starMat.opacity = Math.max(0, k * 1.2 - 0.2);
+  if (bloom) bloom.strength = L(BLOOM.day, BLOOM.night);
   for (const h of halos) h.m.opacity = h.day * (1 - k) + h.night * k;
   $('vig').style.opacity = 0.7 + 0.3 * k;
 }
@@ -1442,6 +1458,7 @@ function resize() {
   camera.fov = Math.max(52, Math.min(86, 2 * Math.atan(Math.tan(37.5 * Math.PI / 180) / aspect) * 180 / Math.PI));
   camera.updateProjectionMatrix();
   renderer.setSize(w, h, !HARNESS);
+  if (composer) { composer.setPixelRatio(DPR); composer.setSize(w, h); }
 }
 resize();
 addEventListener('resize', resize);
@@ -1455,7 +1472,7 @@ visualViewport && visualViewport.addEventListener('resize', resize);
   $('grain').style.width = '100%'; $('grain').style.height = '100%'; $('grain').style.imageRendering = 'pixelated';
 }
 
-function render() { renderer.render(scene, camera); }
+function render() { if (composer) composer.render(); else renderer.render(scene, camera); }
 let last = performance.now(), first = true;
 function tick(now) {
   const dt = Math.min(0.05, Math.max(0, (now - last) / 1000)); last = now;
