@@ -12,6 +12,7 @@
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0;height:100%}
 body{background:var(--bg);color:var(--ink);font:16px/1.45 "Jua",system-ui,sans-serif;overflow:hidden;display:flex;flex-direction:column;height:100dvh;transition:background .8s}
+body{--bg:#e6dccb}body.night{--bg:#0f0c0a}
 body.night{--bg:#14110e;--ink:#f1e6d6;--soft:#b8a690;--card:#2a231d;--line:#3d332a}
 button{font:inherit;color:var(--ink);background:var(--card);border:0;border-radius:999px;min-height:44px;padding:0 16px;box-shadow:0 2px 0 var(--line),0 0 0 1px var(--line) inset;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
 button:active{transform:translateY(1px)}
@@ -22,19 +23,6 @@ button[aria-pressed=true]{background:var(--accent);color:#fff;box-shadow:0 2px 0
 </style>
 </head>
 <body>
-<style>
-header{display:flex;align-items:center;gap:8px;padding:14px 16px 6px;flex-wrap:wrap}
-h1{margin:0;font-size:32px;line-height:1.05;font-weight:400;margin-right:auto}
-#stat{background:var(--card);border-radius:999px;padding:8px 14px;font-size:15px;color:var(--soft);box-shadow:0 0 0 1px var(--line) inset}
-#stat b{color:var(--ink);font-weight:400}
-</style>
-<header>
-  <h1>작은 방</h1>
-  <span id="stat">공부 <b id="study">0분</b></span>
-  <button id="mood" aria-pressed="false">밤</button>
-  <button id="view">처음 시점</button>
-  <button id="deco" aria-pressed="false">꾸미기</button>
-</header>
 
 <style>
 #stage{flex:1;position:relative;overflow:hidden}
@@ -54,14 +42,20 @@ body.night #vig{background:radial-gradient(ellipse at 50% 45%,transparent 45%,rg
 #tag .bar i{flex:1;height:7px;border-radius:99px;background:#efe5d6;overflow:hidden}
 #tag .bar s{display:block;height:100%;border-radius:99px;background:#b8613d}
 #tag .bar + .bar s{background:#7f9564}
-#sample{position:absolute;right:12px;bottom:max(8px,env(safe-area-inset-bottom));font-size:13px;color:var(--soft);pointer-events:none}
+#ui{position:absolute;right:12px;top:max(12px,env(safe-area-inset-top));display:flex;gap:8px}
+#ui button{width:46px;height:46px;padding:0;justify-content:center;border-radius:50%;background:rgba(251,247,240,.82);color:#3a2f27;box-shadow:0 2px 10px #0000002a;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+body.night #ui button{background:rgba(42,35,29,.75);color:#f1e6d6}
+#ui button[aria-pressed=true]{background:#b8613d;color:#fff}
 </style>
 <div id="stage">
   <div id="vig"></div>
   <div id="msg">방 꾸미는 중… 잠깐만!</div>
   <div id="toast"></div>
   <div id="tag"></div>
-  <span id="sample">시안 · 빈 곳을 끌면 돌리기, 캐릭터를 끌면 들어서 옮기기</span>
+  <div id="ui">
+    <button id="mood" aria-pressed="false" aria-label="밤으로 바꾸기"></button>
+    <button id="deco" aria-pressed="false" aria-label="꾸미기"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3"/></svg></button>
+  </div>
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
@@ -155,8 +149,8 @@ controls.addEventListener('change', () => {
 // 빛
 const hemi = new THREE.HemisphereLight(0xfff4e4, 0x8a6a4a, 0.3);
 scene.add(hemi);
-const sun = new THREE.DirectionalLight(0xffe2b8, 2.4);
-sun.position.set(-10, 6.5, -2.5);
+const sun = new THREE.DirectionalLight(0xffc68a, 3.4);
+sun.position.set(-10, 5, -3.5);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
 Object.assign(sun.shadow.camera, { left: -6.5, right: 6.5, top: 6.5, bottom: -6.5, near: 1, far: 30 });
@@ -464,11 +458,26 @@ function tube(p, m, pts, r) {
   const curve = new THREE.CatmullRomCurve3(pts.map(a => new THREE.Vector3(a[0], a[1], a[2])));
   return mesh(p, new THREE.TubeGeometry(curve, 16, r, 8, false), m, [0, 0, 0]);
 }
-function lampLight(p, pos, color, dist) {
+const haloTex = canvasTex(128, 128, (x, w) => {
+  const g = x.createRadialGradient(w / 2, w / 2, 0, w / 2, w / 2, w / 2);
+  g.addColorStop(0, 'rgba(255,220,160,1)'); g.addColorStop(0.22, 'rgba(255,190,110,.5)'); g.addColorStop(1, 'rgba(255,160,80,0)');
+  x.fillStyle = g; x.fillRect(0, 0, w, w);
+});
+const halos = [];
+function lampLight(p, pos, color, dist, size = 0.9) {
   const l = new THREE.PointLight(color, 0.3, dist, 2);
   l.position.set(pos[0], pos[1], pos[2]);
+  l.shadow.mapSize.set(512, 512);
+  l.shadow.bias = -0.003;
+  l.shadow.camera.near = 0.05;
   p.add(l);
   lampLights.push(l);
+  const h = new THREE.Sprite(new THREE.SpriteMaterial({ map: haloTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.2 }));
+  h.position.set(pos[0], pos[1], pos[2]);
+  h.scale.set(size, size, 1);
+  h.raycast = () => {};
+  p.add(h);
+  halos.push(h);
   return l;
 }
 
@@ -547,7 +556,7 @@ const backW = wallGroup([0, 1]);
   box(g, darkM, [0.2, 0.025, 0.2], [lx, ly + 0.13, z + 0.2], null, 0.004);
   box(g, darkM, [0.2, 0.025, 0.2], [lx, ly - 0.13, z + 0.2], null, 0.004);
   bars(g, darkM, [[lx - 0.081, ly, z + 0.2, 0.012, 0.24, 0.012], [lx + 0.081, ly, z + 0.2, 0.012, 0.24, 0.012]]);
-  lampLight(g, [lx, ly, z + 0.32], 0xffc98a, 3.5);
+  lampLight(g, [lx, ly, z + 0.2], 0xffc98a, 3.5, 0.8);
 
   // 도코노마 (x 0.5~2.5)
   const tg = new THREE.Group(); scene.add(tg);
@@ -644,6 +653,72 @@ function fusumaWall(pos, rotY, n, tex) {
 }
 fusumaWall([0, 0, HALF], Math.PI, [0, -1], pineA);
 fusumaWall([HALF, 0, 0], -Math.PI / 2, [-1, 0], pineB);
+
+// ---- 창으로 들어오는 빛줄기 ----
+const sunDir = sun.position.clone().negate().normalize();
+const shaftM = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, opacity: 0.2, color: 0xffcf8f });
+const winRects = [];
+{
+  const pos = [], col = [];
+  const toFloor = v => v.clone().addScaledVector(sunDir, v.y / -sunDir.y);
+  for (let b = 0; b < 4; b++) {
+    const za = -4 + b * 2 + 0.1, zb = za + 1.8, y0 = 0.36, y1 = 1.98, x = -3.97;
+    winRects.push([za, zb, y0, y1]);
+    const W = [new THREE.Vector3(x, y1, za), new THREE.Vector3(x, y1, zb), new THREE.Vector3(x, y0, zb), new THREE.Vector3(x, y0, za)];
+    const F = W.map(toFloor);
+    for (let i = 0; i < 4; i++) {
+      const a = W[i], b2 = W[(i + 1) % 4], c = F[(i + 1) % 4], d = F[i];
+      for (const [v, k] of [[a, 1], [b2, 1], [c, 0.08], [a, 1], [c, 0.08], [d, 0.08]]) { pos.push(v.x, v.y, v.z); col.push(k, k, k); }
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  const shaft = new THREE.Mesh(g, shaftM);
+  shaft.renderOrder = 5;
+  scene.add(shaft);
+}
+// ---- 빛 속을 떠다니는 먼지 ----
+const dustTex = canvasTex(64, 64, (x, w) => {
+  const g = x.createRadialGradient(w / 2, w / 2, 0, w / 2, w / 2, w / 2);
+  g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+  x.fillStyle = g; x.fillRect(0, 0, w, w);
+});
+const DUST = 220, dustBase = new Float32Array(DUST * 3), dustPos = new Float32Array(DUST * 3);
+for (let i = 0; i < DUST; i++) {
+  const r = winRects[i % 4], zw = r[0] + Math.random() * (r[1] - r[0]), yw = r[2] + Math.random() * (r[3] - r[2]);
+  const t = 0.05 + Math.random() * 0.9, L = yw / -sunDir.y * t;
+  dustBase[i * 3] = -3.97 + sunDir.x * L; dustBase[i * 3 + 1] = yw + sunDir.y * L; dustBase[i * 3 + 2] = zw + sunDir.z * L;
+}
+dustPos.set(dustBase);
+const dustGeo = new THREE.BufferGeometry();
+dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
+const dustM = new THREE.PointsMaterial({ size: 0.035, map: dustTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, color: 0xffe2b0, opacity: 0.8 });
+const dust = new THREE.Points(dustGeo, dustM);
+dust.renderOrder = 6;
+dust.raycast = () => {};
+scene.add(dust);
+// ---- 창밖 나뭇잎 그림자 (일렁이는 햇살) ----
+const leafTex = canvasTex(512, 512, (x, w) => {
+  x.clearRect(0, 0, w, w);
+  rs = 2024;
+  x.strokeStyle = '#000'; x.lineCap = 'round';
+  for (let k = 0; k < 4; k++) { x.lineWidth = 10 - k * 2; x.beginPath(); x.moveTo(0, 60 + k * 90); x.bezierCurveTo(150, 40 + k * 100, 300, 160 + k * 60, w, 120 + k * 80); x.stroke(); }
+  x.fillStyle = '#000';
+  const cl = [[90, 90], [260, 60], [420, 140], [150, 230], [350, 260], [60, 360], [250, 400], [450, 380]];
+  for (const [cx, cy] of cl) for (let i = 0; i < 46; i++) {
+    const a = rnd() * 6.28, d = rnd() * 70;
+    x.save(); x.translate(cx + Math.cos(a) * d, cy + Math.sin(a) * d * 0.7); x.rotate(rnd() * 6.28);
+    x.beginPath(); x.ellipse(0, 0, 13 + rnd() * 8, 5 + rnd() * 3, 0, 0, 6.28); x.fill(); x.restore();
+  }
+}, false);
+const gobo = new THREE.Mesh(new THREE.PlaneGeometry(10, 5), new THREE.MeshBasicMaterial({ map: leafTex, alphaTest: 0.5, colorWrite: false, depthWrite: false, side: THREE.DoubleSide }));
+gobo.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: leafTex, alphaTest: 0.5, side: THREE.DoubleSide });
+gobo.position.set(-6.4, 2.2, 0.5);
+gobo.rotation.y = Math.PI / 2;
+gobo.castShadow = true;
+gobo.raycast = () => {};
+scene.add(gobo);
 
 // 고정된 자리 (도코노마·선반)
 const FIXED = [{ i: 9, j: 0, w: 7, d: 2 }];
@@ -745,7 +820,8 @@ function bAndon(g) {
   const bl = [];
   for (const s of [-1, 1]) { bl.push([0, 0.46, s * 0.121, 0.24, 0.012, 0.01], [s * 0.121, 0.46, 0, 0.01, 0.012, 0.24]); for (const o of [-0.06, 0.06]) { bl.push([o, 0.46, s * 0.121, 0.01, 0.42, 0.01], [s * 0.121, 0.46, o, 0.01, 0.42, 0.01]); } }
   bars(g, darkM, bl);
-  lampLight(g, [0, 0.46, 0], 0xffc07a, 4);
+  g.traverse(o => { if (o.isMesh) o.castShadow = false; });
+  lampLight(g, [0, 0.46, 0], 0xffc07a, 4, 1.1);
 }
 
 const T = {
@@ -977,7 +1053,7 @@ const pad = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMat
 pad.rotation.x = -Math.PI / 2; pad.visible = false; pad.renderOrder = 3;
 scene.add(pad);
 
-let deco = false, drag = null;
+let deco = false, drag = null, tapStart = null, lastTap = 0;
 const toastEl = $('toast');
 let toastT = 0;
 function toast(t) {
@@ -1002,45 +1078,48 @@ function updTag() {
   tagEl.querySelector('.be').style.width = tagChar.e + '%';
   tagEl.querySelector('.bm').style.width = tagChar.m + '%';
 }
-function updStat() {
-  const fmt = Math.floor(studyMin);
-  $('study').textContent = fmt >= 60 ? `${fmt / 60 | 0}시간 ${fmt % 60}분` : `${fmt}분`;
-}
 const decoBtn = $('deco');
 decoBtn.addEventListener('click', () => {
   deco = !deco;
   decoBtn.setAttribute('aria-pressed', String(deco));
-  decoBtn.textContent = deco ? '꾸미기 끝' : '꾸미기';
+  decoBtn.setAttribute('aria-label', deco ? '꾸미기 끝내기' : '꾸미기');
   if (deco) toast('가구를 끌어서 옮기고, 톡 누르면 돌아가');
 });
 function goHome() { controls.target.set(0, 0.8, 0); camera.position.copy(controls.target).addScaledVector(HOME_DIR, homeDist); controls.update(); }
-$('view').addEventListener('click', goHome);
 
 // 낮 / 밤
-let night = !!saved.night, moodK = night ? 1 : 0;
+const hr = new Date().getHours();
+let night = saved.night ?? (hr < 6 || hr >= 18), moodK = night ? 1 : 0;
 const moodBtn = $('mood');
-const C0 = { bg: lin(0xebe3d6), sun: new THREE.Color(0xffe2b8), paper: lin(0xfff3dd) };
-const C1 = { bg: lin(0x14110e), sun: new THREE.Color(0x8aa4d6), paper: lin(0x93a8d0) };
+const C0 = { bg: lin(0xe6dccb), sun: new THREE.Color(0xffc68a), paper: lin(0xffe6c2), shaft: new THREE.Color(0xffcf8f) };
+const C1 = { bg: lin(0x0f0c0a), sun: new THREE.Color(0x7f9bd0), paper: lin(0x8aa0cc), shaft: new THREE.Color(0x9ab4e0) };
+const castLight = (furn.find(f => f.id === 'andon')?.g.children || []).find(o => o.isPointLight);
 scene.background = C0.bg.clone();
 function applyMood(k) {
   const L = (a, b) => a + (b - a) * k;
   scene.background.copy(C0.bg).lerp(C1.bg, k);
-  hemi.intensity = L(0.3, 0.05);
-  sun.intensity = L(2.4, 0.5);
+  hemi.intensity = L(0.16, 0.035);
+  fill.intensity = L(0.14, 0.03);
+  sun.intensity = L(3.4, 0.45);
   sun.color.copy(C0.sun).lerp(C1.sun, k);
-  fill.intensity = L(0.4, 0.05);
   paperM.emissive.copy(C0.paper).lerp(C1.paper, k);
-  paperM.emissiveIntensity = L(0.85, 0.22);
-  lampPaperM.emissiveIntensity = L(0.35, 1.15);
-  for (const l of lampLights) l.intensity = L(0.25, 1.1);
-  renderer.toneMappingExposure = L(1.0, 1.15);
-  for (const m of allStd) m.envMapIntensity = L(1, 0.18);
+  paperM.emissiveIntensity = L(1.15, 0.28);
+  lampPaperM.emissiveIntensity = L(0.3, 1.7);
+  for (const l of lampLights) { l.intensity = L(0.12, 2.3); l.distance = L(3.5, 6.5); }
+  for (const h of halos) h.material.opacity = L(0.08, 0.85);
+  shaftM.opacity = L(0.22, 0.06);
+  shaftM.color.copy(C0.shaft).lerp(C1.shaft, k);
+  dustM.opacity = L(0.8, 0.1);
+  renderer.toneMappingExposure = L(1.05, 1.3);
+  for (const m of allStd) m.envMapIntensity = L(0.5, 0.1);
+  if (castLight) { const on = k > 0.5; if (castLight.castShadow !== on) castLight.castShadow = on; }
 }
 function setNight(v) {
   night = v;
   document.body.classList.toggle('night', v);
-  moodBtn.textContent = v ? '낮' : '밤';
+  moodBtn.innerHTML = v ? '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>' : '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/></svg>';
   moodBtn.setAttribute('aria-pressed', String(v));
+  moodBtn.setAttribute('aria-label', v ? '낮으로 바꾸기' : '밤으로 바꾸기');
 }
 setNight(night);
 applyMood(moodK);
@@ -1094,7 +1173,7 @@ stage.addEventListener('pointerdown', e => {
   aim(e);
   const c = firstHit(charGroups, 'char');
   const f = !c && deco ? firstHit(furnGroups, 'furn') : null;
-  if (!c && !f) return;
+  if (!c && !f) { tapStart = [e.clientX, e.clientY, performance.now()]; return; }
   controls.enabled = false;
   drag = { c, f, sx: e.clientX, sy: e.clientY, id: e.pointerId, moved: false };
 }, true);
@@ -1104,7 +1183,14 @@ addEventListener('pointermove', e => {
   aim(e);
   moveDrag();
 });
-addEventListener('pointerup', e => { if (drag && e.pointerId === drag.id) endDrag(false); });
+addEventListener('pointerup', e => {
+  if (drag && e.pointerId === drag.id) { endDrag(false); return; }
+  if (tapStart && Math.hypot(e.clientX - tapStart[0], e.clientY - tapStart[1]) < 10 && performance.now() - tapStart[2] < 300) {
+    const now = performance.now();
+    if (now - lastTap < 380) { goHome(); lastTap = 0; } else lastTap = now;
+  }
+  tapStart = null;
+});
 addEventListener('pointercancel', e => { if (drag && e.pointerId === drag.id) endDrag(true); });
 function startDrag() {
   const { c, f } = drag;
@@ -1286,17 +1372,27 @@ function tick() {
       tagEl.style.opacity = Math.min(1, tagT * 2);
     }
   }
+  if (!reduce) {
+    for (let i = 0; i < DUST; i++) {
+      dustPos[i * 3] = dustBase[i * 3] + Math.sin(t * 0.3 + i) * 0.06;
+      dustPos[i * 3 + 1] = dustBase[i * 3 + 1] + Math.sin(t * 0.21 + i * 1.7) * 0.08;
+      dustPos[i * 3 + 2] = dustBase[i * 3 + 2] + Math.cos(t * 0.25 + i * 0.6) * 0.06;
+    }
+    dustGeo.attributes.position.needsUpdate = true;
+    gobo.position.z = 0.5 + Math.sin(t * 0.7) * 0.06;
+    gobo.rotation.x = Math.sin(t * 0.5) * 0.025;
+  }
   const ox = camera.position.x - controls.target.x, oz = camera.position.z - controls.target.z;
   for (const w of walls) w.g.visible = ox * w.n[0] + oz * w.n[1] > 0.3;
 
   barT -= dt;
-  if (barT <= 0) { barT = 0.25; updStat(); updTag(); }
+  if (barT <= 0) { barT = 0.25; updTag(); }
   controls.update();
   renderer.render(scene, camera);
   requestAnimationFrame(tick);
 }
 msg.remove();
-updStat();
+toast('빈 곳을 끌면 돌리기 · 캐릭터를 끌면 옮기기 · 두 번 톡 하면 처음 시점');
 tick();
 }
 }
