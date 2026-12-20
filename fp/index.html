@@ -895,7 +895,7 @@ const shaftMat = new THREE.ShaderMaterial({
     void main(){ vec3 V = normalize(cameraPosition - vW); float f = pow(abs(dot(normalize(vN), V)), 1.6);
       float n = 0.75 + 0.25 * sin(vW.x * 3.1 + vW.y * 1.7 + uTime * 0.4) * sin(vW.z * 2.3 - uTime * 0.3);
       float a = f * (0.25 + 0.75 * vT) * n * uK;
-      gl_FragColor = vec4(uCol * a * 0.3, 1.0); }`,
+      gl_FragColor = vec4(uCol * a * 0.42, 1.0); }`,
   transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide
 });
 const shafts = [];
@@ -1238,6 +1238,28 @@ const me = new THREE.Group(); me.userData.dyn = true; scene.add(me);
 }
 
 // =========================================================
+// 은은한 빛 무리 (후처리 대신, 창과 등불 둘레에만 살짝)
+// =========================================================
+const halos = [];
+function halo(x, y, z, sx, sy, col, day, night) {
+  const m = new THREE.SpriteMaterial({ map: softDot, color: col, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, opacity: 0, fog: false });
+  const sp = new THREE.Sprite(m); sp.position.set(x, y, z); sp.scale.set(sx, sy, 1); sp.renderOrder = 6; sp.userData.dyn = true;
+  scene.add(sp); halos.push({ m, day, night }); return sp;
+}
+const HW = 0xffd7a0;
+halo(-1.95, FL + 0.95, 2.12, 2.1, 2.3, HW, 0.28, 0);      // 방 A 남쪽 닫힌 쇼지
+halo(1.95, FL + 0.95, 2.12, 2.1, 2.3, HW, 0.28, 0);
+halo(0, FL + 1.0, 2.45, 3.6, 2.6, 0xffe4bc, 0.22, 0);     // 방 A 열린 문 (바깥 빛)
+halo(0.5, FL + 0.3, 0.9, 3.4, 1.4, 0xffc888, 0.18, 0);    // 햇빛 든 다다미 위로 피어오르는 빛
+halo(-5.4, FL + 0.95, 2.12, 2.6, 2.2, HW, 0.22, 0);       // 방 B 남쪽
+halo(-3.15, FL + 0.95, 2.12, 1.4, 2.2, HW, 0.22, 0);
+halo(-6.15, FL + 1.45, 0, 2.6, 1.9, 0xffcf90, 0.32, 0);   // 방 B 살창
+halo(-5.0, FL + 0.3, 0.3, 2.6, 1.2, 0xffc888, 0.14, 0);
+halo(2.6, FL + 1.15, 0, 1.6, 1.6, 0xe8eeff, 0.13, 0);     // 둥근 창
+scene.updateMatrixWorld(true);
+for (const l of lamps) { const p = l.light.getWorldPosition(new V3()); halo(p.x, p.y, p.z, 1.1, 1.1, 0xffb060, 0, 0.5); }
+
+// =========================================================
 // 정적인 물체 합치기 (그리기 횟수 줄이기)
 // =========================================================
 function mergeStatic(root) {
@@ -1273,7 +1295,7 @@ scene.traverse(o => { if (o.isMesh && o.material && o.material.isMeshStandardMat
 // =========================================================
 const C = (h) => new THREE.Color(h);
 const DAY = {
-  sun: 11, sunC: C(0xffc285), hemi: 0.14, hemiS: C(0xffe6c4), hemiG: C(0x5a3e28), out: new THREE.Color(0.62, 0.62, 0.66),
+  sun: 12.5, sunC: C(0xffc285), hemi: 0.14, hemiS: C(0xffe6c4), hemiG: C(0x5a3e28), out: new THREE.Color(0.62, 0.62, 0.66),
   top: new THREE.Color(0.28, 0.46, 0.78), hor: new THREE.Color(1.25, 0.98, 0.72), skySun: new THREE.Color(1.6, 1.15, 0.7), fog: C(0xdcc6a2), exp: 1.0, paper: 1, bounce: 1.6, rect: 1, shaft: 1, lamp: 0
 };
 const NIGHT = {
@@ -1302,6 +1324,7 @@ function applyMood(k) {
   shaftMat.uniforms.uK.value = 1 - k;
   dustMat.opacity = 0.9 * (1 - k); dust.visible = k < 0.99;
   starMat.opacity = Math.max(0, k * 1.2 - 0.2);
+  for (const h of halos) h.m.opacity = h.day * (1 - k) + h.night * k;
   $('vig').style.opacity = 0.7 + 0.3 * k;
 }
 applyMood(0);
