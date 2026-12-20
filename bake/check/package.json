@@ -1,0 +1,7 @@
+{
+  "name": "bake-check",
+  "private": true,
+  "type": "module",
+  "description": "브라우저 없이 bake/ 페이지를 그려서 PNG 로 찍는 확인 장치",
+  "dependencies": { "gl": "8.1.6", "three": "0.162.0", "pngjs": "7.0.0" }
+}

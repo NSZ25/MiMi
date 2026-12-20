@@ -18,6 +18,7 @@ body{font:15px/1.4 system-ui,-apple-system,"Apple SD Gothic Neo",sans-serif;colo
 #bar i{display:block;height:100%;width:0;background:#e9c58f;transition:width .3s}
 #hint{position:absolute;left:0;right:0;bottom:max(28px,env(safe-area-inset-bottom));text-align:center;font-size:14px;color:rgba(255,246,234,.85);text-shadow:0 1px 6px rgba(0,0,0,.6);pointer-events:none;transition:opacity 1.2s}
 .joy{position:absolute;width:112px;height:112px;margin:-56px 0 0 -56px;border-radius:50%;box-shadow:0 0 0 1.5px rgba(255,246,234,.35) inset;background:rgba(255,246,234,.06);pointer-events:none;display:none}
+#fps{position:absolute;left:max(10px,env(safe-area-inset-left));top:max(10px,env(safe-area-inset-top));font:12px/1 ui-monospace,Menlo,monospace;color:rgba(255,246,234,.75);text-shadow:0 1px 3px #000;pointer-events:none}
 .joy i{position:absolute;left:50%;top:50%;width:44px;height:44px;margin:-22px 0 0 -22px;border-radius:50%;background:rgba(255,246,234,.4)}
 </style>
 </head>
@@ -28,6 +29,7 @@ body{font:15px/1.4 system-ui,-apple-system,"Apple SD Gothic Neo",sans-serif;colo
   <div id="msg"><div>빛을 구운 방을 불러오는 중… 잠깐만!<div id="bar"><i></i></div></div></div>
   <div id="hint">왼쪽을 끌면 걷고, 오른쪽을 끌면 둘러봐</div>
   <div class="joy" id="joy"><i></i></div>
+  <div id="fps"></div>
 </div>
 <script>
 setTimeout(function () { if (!window.__bkStarted) { var m = document.getElementById('msg'); if (m && !m.dataset.err) m.textContent = '불러오는 데 오래 걸려. 새로고침해 줘!'; } }, 45000);
@@ -103,6 +105,8 @@ async function loadGLB(url) {
 
 const META = await loadJSON('room.json?v=1');
 const MATS = META.mats;
+// 실사 질감 사진 자리: room.json 의 photo 에 { 재질이름: '파일이름' } 을 적고 tex/photo/ 에 사진을 넣으면 코드 질감 대신 사진을 씀
+for (const [k, f] of Object.entries(META.photo || {})) if (MATS[k]) MATS[k].tex = 'photo/' + f;
 const texNames = [...new Set(Object.values(MATS).map(m => m.tex).filter(Boolean))];
 total = texNames.length + 4;
 const [gltf, lmNear, lmPaper, lmFar, ...albedo] = await Promise.all([
@@ -442,8 +446,10 @@ function render() {
   renderer.autoClear = false; renderer.render(compScene, orthoCam); renderer.autoClear = true;
 }
 let last = performance.now(), first = true;
+const showFps = !H && /[?&]fps/.test(location.search); let fN = 0, fT = 0;
 function frame(now) {
   const dt = Math.min(0.05, Math.max(0, (now - last) / 1000)); last = now;
+  if (showFps) { fN++; fT += dt; if (fT > 0.5) { $('fps').textContent = Math.round(fN / fT) + ' fps'; fN = 0; fT = 0; } }
   update(dt); render();
   if (first) { first = false; window.__bkStarted = true; msg.style.opacity = 0; setTimeout(() => { $('hint').style.opacity = moved ? 0 : 1; }, 300); setTimeout(hideHint, 6000); }
   requestAnimationFrame(frame);

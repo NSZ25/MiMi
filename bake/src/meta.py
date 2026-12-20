@@ -26,6 +26,6 @@ shafts = [
 lm = json.load(open(os.path.join(WORK, 'lm_meta.json')))
 solids = json.load(open(os.path.join(WORK, 'solids.json')))['solids']
 meta = {'lo': lm['lo'], 'hi': lm['hi'], 'sun': [round(v, 5) for v in sun], 'shafts': shafts,
-        'bound': [-2.55, -2.1, 2.55, 3.3], 'solids': solids, 'mats': mats}
+        'bound': [-2.55, -2.1, 2.55, 3.3], 'solids': solids, 'mats': mats, 'photo': {}}
 json.dump(meta, open(os.path.join(OUT, 'room.json'), 'w'), separators=(',', ':'))
 print('top of sun at opening', round(top, 3), 'size', os.path.getsize(os.path.join(OUT, 'room.json')))
