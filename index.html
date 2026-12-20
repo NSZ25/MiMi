@@ -74,7 +74,15 @@ if (!window.THREE || !THREE.OrbitControls) {
   msg.textContent = '3D를 불러오지 못했어. 새로고침해 줘!';
 } else {
   const hot = window.claude?.hot;
-  if (hot?.ready) hot.ready(d => start(d || {})); else start(hot?.data ?? {});
+  const safeStart = d => {
+    try { start(d || {}); }
+    catch (err) {
+      msg.textContent = /webgl/i.test(String(err))
+        ? '이 브라우저에서는 3D를 켤 수 없어 (WebGL 꺼짐)'
+        : '앗, 오류가 났어: ' + String(err.message || err).slice(0, 120);
+    }
+  };
+  if (hot?.ready) hot.ready(safeStart); else safeStart(hot?.data ?? {});
 }
 
 function start(saved) {
