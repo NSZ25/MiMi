@@ -1,0 +1,737 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>작은 방</title>
+<meta name="claude:search" content="나무 바닥과 크림색 벽의 아이소메트릭 3D 미니어처 방 안에서 말랑한 점토 캐릭터 네 명이 공부하고 쉬고 커피를 마시는 작은 생활 게임 시안. 캐릭터를 눌러 일을 시키거나 바닥을 눌러 걷게 하고, 꾸미기 모드에서 가구를 옮기고 돌릴 수 있다. 심즈, 스터디 카페, 인테리어 게임을 섞은 디오라마 방.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Jua&display=swap">
+<style>
+:root{color-scheme:light;--bg:#efe8de;--ink:#3b3029;--soft:#8a7a6c;--card:#fffdf9;--line:#e6dccf;--accent:#e98a58;--accent2:#c96a3b}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--ink);font:16px/1.45 "Jua",system-ui,sans-serif;overflow:hidden;display:flex;flex-direction:column;height:100dvh}
+button{font:inherit;color:var(--ink);background:var(--card);border:0;border-radius:999px;min-height:44px;padding:0 16px;box-shadow:0 2px 0 var(--line),0 0 0 1px var(--line) inset;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+button:active{transform:translateY(1px)}
+button:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+button.main,button[aria-pressed=true]{background:var(--accent);color:#fff;box-shadow:0 2px 0 var(--accent2)}
+.dot{width:12px;height:12px;border-radius:50%;display:inline-block;box-shadow:0 0 0 1px #0002}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+header{display:flex;align-items:center;gap:10px;padding:14px 16px 6px;flex-wrap:wrap}
+h1{margin:0;font-size:32px;line-height:1.05;font-weight:400;margin-right:auto}
+#stat{background:var(--card);border-radius:999px;padding:8px 14px;font-size:15px;color:var(--soft);box-shadow:0 0 0 1px var(--line) inset}
+#stat b{color:var(--ink);font-weight:400}
+</style>
+<header>
+  <h1>작은 방</h1>
+  <span id="stat">공부 <b id="study">0분</b></span>
+  <button id="deco" aria-pressed="false">꾸미기</button>
+</header>
+
+<style>
+#stage{flex:1;position:relative;overflow:hidden}
+#stage canvas{display:block;width:100%;height:100%;touch-action:none}
+#msg{position:absolute;inset:0;display:grid;place-items:center;color:var(--soft);font-size:18px;pointer-events:none}
+.bub{position:absolute;left:0;top:0;background:#fff;color:var(--ink);font-size:14px;padding:3px 10px;border-radius:12px;white-space:nowrap;pointer-events:none;box-shadow:0 2px 6px #0000001f;display:none}
+.bub::after{content:"";position:absolute;left:50%;bottom:-5px;margin-left:-5px;border:5px solid transparent;border-bottom:0;border-top-color:#fff}
+#toast{position:absolute;left:50%;top:12px;transform:translateX(-50%);background:var(--ink);color:#fff;padding:8px 16px;border-radius:999px;font-size:15px;opacity:0;transition:opacity .25s;pointer-events:none;white-space:nowrap}
+#toast.on{opacity:1}
+#sample{position:absolute;right:12px;bottom:8px;font-size:13px;color:var(--soft);pointer-events:none}
+</style>
+<div id="stage">
+  <div id="msg">방 불 켜는 중…</div>
+  <div id="toast"></div>
+  <span id="sample">시안 · 캐릭터와 가구는 예시</span>
+</div>
+
+<style>
+#panel{background:var(--card);border-radius:22px 22px 0 0;padding:14px 16px 22px;box-shadow:0 -4px 18px #6b4f3415;min-height:150px}
+.hint{margin:0 0 10px;color:var(--soft);font-size:15px}
+.hint b{color:var(--ink);font-weight:400}
+.row{display:flex;flex-wrap:wrap;gap:8px}
+.who{display:flex;align-items:center;gap:8px;font-size:20px;margin-bottom:8px}
+.who #doing{margin-left:auto;font-size:15px;color:var(--soft)}
+.bars{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin-bottom:12px;font-size:14px;color:var(--soft)}
+.bars i{display:block;height:10px;border-radius:99px;background:#f1e8dc;margin-top:4px;overflow:hidden}
+.bars s{display:block;height:100%;border-radius:99px;background:var(--accent);transition:width .3s}
+.bars label:last-child s{background:#8fae6b}
+</style>
+<section id="panel" aria-live="polite"></section>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const stage = $('stage'), msg = $('msg'), panel = $('panel');
+
+if (!window.THREE || !THREE.OrbitControls) {
+  msg.textContent = '3D를 불러오지 못했어. 새로고침해 줘!';
+} else {
+  const hot = window.claude?.hot;
+  if (hot?.ready) hot.ready(d => start(d || {})); else start(hot?.data ?? {});
+}
+
+function start(saved) {
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const ROOM = 8, CELL = 0.5, N = 16, HALF = ROOM / 2;
+const clamp = v => Math.max(0, Math.min(100, v));
+const hex = c => '#' + c.toString(16).padStart(6, '0');
+
+// 할 수 있는 일들
+const ACTS = {
+  study:  { label: '공부 중',    btn: '공부하기',  dur: 16, e: -0.5, m: -0.1, study: true },
+  rest:   { label: '쉬는 중',    btn: '쉬기',      dur: 12, e: 4,    m: 0.5 },
+  coffee: { label: '커피 타임',  btn: '커피 마시기', dur: 6, e: 2,    m: 1.5 },
+  read:   { label: '책 읽는 중', btn: '책 읽기',   dur: 10, e: -0.1, m: 2.5 },
+  water:  { label: '물 주는 중', btn: '물 주기',   dur: 5,  e: -0.1, m: 3 }
+};
+
+// ---------- 기본 세팅 ----------
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xefe8de);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+stage.prepend(renderer.domElement);
+
+const camera = new THREE.OrthographicCamera(-5, 5, 5, -5, 0.1, 100);
+camera.position.set(12, 13, 12);
+const controls = new THREE.OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 1, 0);
+controls.enablePan = false;
+controls.enableDamping = true;
+controls.minZoom = 0.8;
+controls.maxZoom = 3;
+const polar = Math.atan2(Math.SQRT2, 1);
+controls.minPolarAngle = controls.maxPolarAngle = polar;
+controls.update();
+
+scene.add(new THREE.HemisphereLight(0xffffff, 0xd9c3a5, 0.62));
+const sun = new THREE.DirectionalLight(0xfff0d8, 0.85);
+sun.position.set(6, 10, 4);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -7, right: 7, top: 7, bottom: -7 });
+sun.shadow.bias = -0.0005;
+sun.shadow.normalBias = 0.02;
+scene.add(sun);
+
+// ---------- 모양 도우미 ----------
+const BOX = new THREE.BoxGeometry(1, 1, 1);
+const SPH = new THREE.SphereGeometry(1, 32, 20);
+const CYL = new THREE.CylinderGeometry(1, 1, 1, 24);
+const mats = {};
+const mat = (c, r = 0.8, em = 0) => {
+  const k = c + '|' + r + '|' + em;
+  return mats[k] || (mats[k] = new THREE.MeshStandardMaterial({ color: c, roughness: r, emissive: em, emissiveIntensity: em ? 0.6 : 0 }));
+};
+function add(p, geo, m, s, pos, rot) {
+  const o = new THREE.Mesh(geo, m);
+  o.scale.set(s[0], s[1], s[2]);
+  o.position.set(pos[0], pos[1], pos[2]);
+  if (rot) o.rotation.set(rot[0], rot[1], rot[2]);
+  o.castShadow = o.receiveShadow = true;
+  p.add(o);
+  return o;
+}
+const box = (p, m, s, pos, rot) => add(p, BOX, m, s, pos, rot);
+const ball = (p, m, s, pos, rot) => add(p, SPH, m, s, pos, rot);
+const cyl = (p, m, r, h, pos) => add(p, CYL, m, [r, h, r], pos);
+
+// ---------- 바닥 ----------
+function plankTex() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 512;
+  const x = c.getContext('2d');
+  const cols = ['#e4c49c', '#dfbd93', '#e8cba5', '#dbb88d'];
+  for (let r = 0; r < 16; r++) {
+    let p = -((r * 97) % 170), n = 0;
+    while (p < 512) {
+      const len = 150 + ((r * 13 + n * 7) % 4) * 35;
+      x.fillStyle = cols[(r * 3 + n) % 4];
+      x.fillRect(p, r * 32, len, 32);
+      x.fillStyle = 'rgba(120,80,40,.2)';
+      x.fillRect(p, r * 32, 2, 32);
+      p += len; n++;
+    }
+    x.fillStyle = 'rgba(120,80,40,.24)';
+    x.fillRect(0, r * 32, 512, 1.5);
+  }
+  return new THREE.CanvasTexture(c);
+}
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(ROOM, ROOM), new THREE.MeshStandardMaterial({ map: plankTex(), roughness: 0.85 }));
+floor.rotation.x = -Math.PI / 2;
+floor.receiveShadow = true;
+floor.userData.floor = true;
+scene.add(floor);
+box(scene, mat(0xd7b88f, 0.8), [ROOM + 0.4, 0.35, ROOM + 0.4], [0, -0.18, 0]);
+
+const rug = new THREE.Mesh(new THREE.CircleGeometry(1.25, 48), mat(0xe9dccb, 1));
+rug.rotation.x = -Math.PI / 2;
+rug.position.set(1.75, 0.006, 1.35);
+rug.receiveShadow = true;
+rug.userData.floor = true;
+scene.add(rug);
+
+// ---------- 벽 (카메라 쪽 벽은 숨김) ----------
+const wallM = mat(0xf4ece1, 0.95), wood = mat(0xcaa47b, 0.7);
+const walls = [];
+function wall(sx, sz, x, z, show) {
+  const g = new THREE.Group();
+  const w = box(g, wallM, [sx, 3.35, sz], [x, 1.32, z]);
+  w.castShadow = false;
+  scene.add(g);
+  walls.push({ g, show });
+  return g;
+}
+const backWall = wall(ROOM + 0.4, 0.2, 0, -HALF - 0.1, (ox, oz) => oz > 0);
+const leftWall = wall(0.2, ROOM + 0.4, -HALF - 0.1, 0, (ox, oz) => ox > 0);
+wall(ROOM + 0.4, 0.2, 0, HALF + 0.1, (ox, oz) => oz < 0);
+wall(0.2, ROOM + 0.4, HALF + 0.1, 0, (ox, oz) => ox < 0);
+
+// 창문 (뒷벽)
+{
+  const pane = mat(0xfff6e4, 0.3, 0xfff1d6);
+  const wx = 2.0, wy = 1.7, ww = 1.5, wh = 2.0, z = -HALF + 0.02;
+  box(backWall, pane, [ww, wh, 0.02], [wx, wy, z]);
+  for (let k = 0; k <= 3; k++) box(backWall, wood, [0.05, wh, 0.06], [wx - ww / 2 + (ww / 3) * k, wy, z + 0.02]);
+  for (let k = 0; k <= 5; k++) box(backWall, wood, [ww, 0.05, 0.06], [wx, wy - wh / 2 + (wh / 5) * k, z + 0.02]);
+}
+// 그림 액자 (왼쪽 벽)
+{
+  const x = -HALF + 0.03;
+  box(leftWall, wood, [0.04, 0.9, 0.7], [x, 1.85, -0.4]);
+  box(leftWall, mat(0xe9d6c2, 0.95), [0.05, 0.78, 0.58], [x + 0.01, 1.85, -0.4]);
+  box(leftWall, mat(0xc9a98a, 0.95), [0.06, 0.34, 0.26], [x + 0.01, 1.95, -0.48]);
+  box(leftWall, mat(0x9aa883, 0.95), [0.06, 0.22, 0.2], [x + 0.01, 1.7, -0.3]);
+}
+
+// ---------- 가구 만들기 ----------
+function bDesk(g) {
+  const d = mat(0x2b2f38, 0.4), wh = mat(0xf5f1ea, 0.6), c = mat(0xf2ede6, 0.6);
+  box(g, wood, [2, 0.06, 0.9], [0, 0.74, 0]);
+  for (const sx of [-0.93, 0.93]) for (const sz of [-0.38, 0.38]) box(g, wood, [0.06, 0.72, 0.06], [sx, 0.36, sz]);
+  box(g, d, [0.9, 0.52, 0.04], [0, 1.13, -0.25]);
+  box(g, mat(0xa9c0de, 0.3, 0x6f8fc0), [0.84, 0.46, 0.01], [0, 1.13, -0.227]);
+  box(g, d, [0.06, 0.3, 0.06], [0, 0.9, -0.27]);
+  box(g, d, [0.3, 0.02, 0.18], [0, 0.775, -0.27]);
+  box(g, wh, [0.5, 0.02, 0.16], [0, 0.78, 0.08]);
+  cyl(g, wh, 0.05, 0.1, [0.7, 0.82, 0.05]);
+  box(g, c, [0.5, 0.08, 0.45], [0, 0.45, 0.85]);
+  box(g, c, [0.5, 0.5, 0.06], [0, 0.75, 1.08]);
+  cyl(g, d, 0.03, 0.4, [0, 0.22, 0.85]);
+  box(g, d, [0.4, 0.03, 0.4], [0, 0.02, 0.85]);
+}
+function bSofa(g) {
+  const b = mat(0xe4d9c8, 0.95), cu = mat(0xece3d4, 0.95), p = mat(0x8f9b6b, 0.95);
+  box(g, b, [2.4, 0.32, 0.9], [0, 0.22, 0]);
+  for (const x of [-0.78, 0, 0.78]) box(g, cu, [0.76, 0.14, 0.68], [x, 0.45, 0.08]);
+  box(g, b, [2.4, 0.55, 0.24], [0, 0.62, -0.33]);
+  for (const x of [-1.12, 1.12]) box(g, b, [0.2, 0.52, 0.9], [x, 0.35, 0]);
+  box(g, p, [0.4, 0.36, 0.12], [-0.82, 0.72, -0.17], [-0.2, 0, 0.15]);
+  box(g, p, [0.4, 0.36, 0.12], [0.82, 0.72, -0.17], [-0.2, 0, -0.15]);
+  for (const x of [-1.1, 1.1]) for (const z of [-0.35, 0.35]) cyl(g, mat(0x8a6a4c, 0.6), 0.03, 0.06, [x, 0.03, z]);
+}
+function bShelf(g) {
+  const bookC = [0x8fa58a, 0xe9c9a6, 0x6f7f9c, 0xd98c6a, 0xf2ece2, 0x5b6650, 0xc7a3b6];
+  for (const x of [-0.72, 0.72]) box(g, wood, [0.05, 1.8, 0.45], [x, 0.9, 0]);
+  box(g, wood, [1.5, 1.8, 0.03], [0, 0.9, -0.21]);
+  [0.04, 0.6, 1.17, 1.77].forEach(y => box(g, wood, [1.44, 0.04, 0.45], [0, y, 0]));
+  let n = 0;
+  for (const y of [0.06, 0.62, 1.19]) {
+    let x = -0.66;
+    while (x < 0.55) {
+      const w = 0.07 + ((n * 7) % 4) * 0.02, h = 0.36 + ((n * 5) % 3) * 0.06;
+      if ((n * 11) % 9 === 3) x += 0.18;
+      box(g, mat(bookC[n % bookC.length], 0.9), [w, h, 0.3], [x + w / 2, y + h / 2, 0.02]);
+      x += w + 0.01; n++;
+    }
+  }
+}
+function bCoffee(g) {
+  const cab = mat(0xf1ebe2, 0.8), d = mat(0x2e2b2a, 0.4), cup = mat(0xffffff, 0.5);
+  box(g, cab, [1.5, 0.86, 0.9], [0, 0.43, 0]);
+  box(g, wood, [1.56, 0.05, 0.96], [0, 0.885, 0]);
+  for (const x of [-0.38, 0.38]) box(g, mat(0xb08a62, 0.5), [0.2, 0.03, 0.02], [x, 0.7, 0.455]);
+  box(g, d, [0.32, 0.42, 0.3], [-0.45, 1.12, -0.15]);
+  box(g, mat(0x8a8a8a, 0.3), [0.12, 0.04, 0.12], [-0.45, 0.93, 0.02]);
+  cyl(g, cup, 0.05, 0.1, [0.05, 0.96, 0.1]);
+  cyl(g, cup, 0.05, 0.1, [0.2, 0.96, 0.02]);
+  cyl(g, mat(0xe8ddcf, 0.9), 0.09, 0.14, [0.55, 0.98, -0.15]);
+  ball(g, mat(0x7f9662, 0.9), [0.13, 0.11, 0.13], [0.55, 1.12, -0.15]);
+}
+function bPlant(g, big) {
+  const s = big ? 1 : 0.6, pot = mat(0xe8ddcf, 0.9), l1 = mat(0x7f9662, 0.9), l2 = mat(0x98ad78, 0.9);
+  cyl(g, pot, 0.22 * s, 0.4 * s, [0, 0.2 * s, 0]);
+  cyl(g, mat(0x7a5a40, 0.8), 0.025 * s, 0.6 * s, [0, 0.65 * s, 0]);
+  [[0, 1.05, 0, 0.28], [0.15, 0.9, 0.08, 0.2], [-0.14, 0.95, -0.06, 0.22], [0.05, 1.25, -0.05, 0.2], [-0.1, 0.8, 0.12, 0.17]]
+    .forEach(([x, y, z, r], i) => ball(g, i % 2 ? l1 : l2, [r * s, r * s * 0.85, r * s], [x * s, y * s, z * s]));
+}
+function bLamp(g) {
+  const d = mat(0x2a2826, 0.5);
+  cyl(g, d, 0.15, 0.04, [0, 0.02, 0]);
+  cyl(g, d, 0.02, 1.5, [0, 0.77, 0]);
+  const shade = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.22, 0.22, 24, 1, true), mat(0x2a2826, 0.5));
+  shade.position.y = 1.55; shade.castShadow = true;
+  g.add(shade);
+  ball(g, mat(0xfff1d6, 0.3, 0xffe2b0), [0.06, 0.06, 0.06], [0, 1.47, 0]);
+  const pl = new THREE.PointLight(0xffd8a8, 0.45, 3.5);
+  pl.position.y = 1.35;
+  g.add(pl);
+}
+
+const T = {
+  desk:   { name: '책상',     w: 4, d: 2, b: bDesk,   act: 'study',  spot: [0, 0.85], seat: [0, 0.85], sitY: 0.4,  face: 'in' },
+  sofa:   { name: '소파',     w: 5, d: 2, b: bSofa,   act: 'rest',   spot: [0, 0.95], seat: [0, 0.1],  sitY: 0.38, face: 'out' },
+  shelf:  { name: '책장',     w: 3, d: 1, b: bShelf,  act: 'read',   spot: [0, 0.7],  face: 'in' },
+  coffee: { name: '커피 바',  w: 3, d: 2, b: bCoffee, act: 'coffee', spot: [0, 0.85], face: 'in' },
+  plant:  { name: '큰 화분',  w: 1, d: 1, b: g => bPlant(g, true),  act: 'water', spot: [0, 0.6], face: 'in' },
+  plant2: { name: '작은 화분', w: 1, d: 1, b: g => bPlant(g, false), act: 'water', spot: [0, 0.6], face: 'in' },
+  lamp:   { name: '스탠드',   w: 1, d: 1, b: bLamp }
+};
+const DEF = [
+  { id: 'desk', t: 'desk', i: 0, j: 1, rot: 1 },
+  { id: 'shelf', t: 'shelf', i: 6, j: 0, rot: 0 },
+  { id: 'plant', t: 'plant', i: 14, j: 0, rot: 0 },
+  { id: 'coffee', t: 'coffee', i: 0, j: 9, rot: 1 },
+  { id: 'sofa', t: 'sofa', i: 9, j: 6, rot: 0 },
+  { id: 'lamp', t: 'lamp', i: 15, j: 6, rot: 0 },
+  { id: 'plant2', t: 'plant2', i: 0, j: 15, rot: 1 }
+];
+
+const dimsOf = (type, rot) => rot % 2 ? [type.d, type.w] : [type.w, type.d];
+const dims = f => dimsOf(f.type, f.rot);
+function centerOf(type, i, j, rot) { const [fw, fd] = dimsOf(type, rot); return [-HALF + (i + fw / 2) * CELL, -HALF + (j + fd / 2) * CELL]; }
+function localAt(cx, cz, rot, l) {
+  const a = rot * Math.PI / 2, c = Math.cos(a), s = Math.sin(a);
+  return [cx + l[0] * c + l[1] * s, cz - l[0] * s + l[1] * c];
+}
+const local = (f, l) => localAt(f.cx, f.cz, f.rot, l);
+function place(f) {
+  [f.cx, f.cz] = centerOf(f.type, f.i, f.j, f.rot);
+  f.g.position.set(f.cx, 0, f.cz);
+  f.g.rotation.y = f.rot * Math.PI / 2;
+}
+
+const furn = DEF.map(d => {
+  const s = (saved.furn || []).find(x => x.id === d.id);
+  const f = { id: d.id, type: T[d.t], i: s ? s.i : d.i, j: s ? s.j : d.j, rot: s ? s.rot : d.rot, g: new THREE.Group(), user: null };
+  f.type.b(f.g);
+  f.g.traverse(o => { o.userData.furn = f; });
+  scene.add(f.g);
+  place(f);
+  return f;
+});
+
+// ---------- 길 찾기 ----------
+const blocked = new Uint8Array(N * N);
+function rebuild() {
+  blocked.fill(0);
+  for (const f of furn) {
+    const [fw, fd] = dims(f);
+    for (let a = 0; a < fw; a++) for (let b = 0; b < fd; b++) blocked[(f.j + b) * N + f.i + a] = 1;
+  }
+}
+rebuild();
+const cellOf = v => Math.max(0, Math.min(N - 1, Math.floor((v + HALF) / CELL)));
+const ctr = k => -HALF + CELL / 2 + k * CELL;
+function nearestFree(i, j) {
+  if (!blocked[j * N + i]) return [i, j];
+  for (let r = 1; r < N; r++) for (let a = -r; a <= r; a++) for (let b = -r; b <= r; b++) {
+    if (Math.max(Math.abs(a), Math.abs(b)) !== r) continue;
+    const x = i + a, y = j + b;
+    if (x >= 0 && y >= 0 && x < N && y < N && !blocked[y * N + x]) return [x, y];
+  }
+  return [i, j];
+}
+function findPath(sx, sz, tx, tz) {
+  const [si, sj] = nearestFree(cellOf(sx), cellOf(sz));
+  const [ti, tj] = nearestFree(cellOf(tx), cellOf(tz));
+  const exact = ti === cellOf(tx) && tj === cellOf(tz);
+  const S = sj * N + si, G = tj * N + ti;
+  const g = new Float32Array(N * N).fill(1e9), from = new Int16Array(N * N).fill(-1), done = new Uint8Array(N * N);
+  const h = k => Math.hypot(k % N - ti, (k / N | 0) - tj);
+  g[S] = 0;
+  const open = [S];
+  while (open.length) {
+    let bi = 0;
+    for (let q = 1; q < open.length; q++) if (g[open[q]] + h(open[q]) < g[open[bi]] + h(open[bi])) bi = q;
+    const k = open.splice(bi, 1)[0];
+    if (k === G) break;
+    if (done[k]) continue;
+    done[k] = 1;
+    const ki = k % N, kj = k / N | 0;
+    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
+      if (!a && !b) continue;
+      const x = ki + a, y = kj + b;
+      if (x < 0 || y < 0 || x >= N || y >= N) continue;
+      const n = y * N + x;
+      if (blocked[n] || done[n]) continue;
+      if (a && b && (blocked[kj * N + x] || blocked[y * N + ki])) continue;
+      const ng = g[k] + (a && b ? 1.414 : 1);
+      if (ng < g[n]) { g[n] = ng; from[n] = k; open.push(n); }
+    }
+  }
+  const pts = [];
+  if (S !== G && from[G] < 0) return [[ctr(ti), ctr(tj)]];
+  let k = G;
+  while (k !== S && k >= 0) { pts.unshift([ctr(k % N), ctr(k / N | 0)]); k = from[k]; }
+  if (exact) { if (pts.length) pts[pts.length - 1] = [tx, tz]; else pts.push([tx, tz]); }
+  else if (!pts.length) pts.push([ctr(ti), ctr(tj)]);
+  return pts;
+}
+
+// ---------- 캐릭터 ----------
+const CH = [
+  { name: '모찌', c: 0xf4a45e, acc: 'bunny' },
+  { name: '두부', c: 0xf1ebdf, acc: 'bear' },
+  { name: '콩이', c: 0x3f58d4, acc: 'antenna' },
+  { name: '쑥떡', c: 0xb3c793, acc: 'sprout' }
+];
+const STARTS = [[-1, 1], [0.5, 2.6], [2.6, 1.6], [-1.5, -0.6]];
+const eyeM = mat(0x1d1714, 0.25);
+
+function buildChar(o) {
+  const g = new THREE.Group(), body = new THREE.Group();
+  g.add(body);
+  const m = mat(o.c, 0.92);
+  ball(body, m, [0.3, 0.36, 0.28], [0, 0.36, 0]);
+  ball(body, m, [0.27, 0.26, 0.26], [0, 0.76, 0.02]);
+  o.eyes = [];
+  for (const s of [-1, 1]) {
+    const eg = new THREE.Group();
+    eg.position.set(0.09 * s, 0.8, 0.25);
+    body.add(eg);
+    ball(eg, eyeM, [0.035, 0.05, 0.03], [0, 0, 0]);
+    o.eyes.push(eg);
+    ball(body, m, [0.08, 0.12, 0.08], [0.29 * s, 0.42, 0.05], [0, 0, 0.3 * s]);
+    ball(body, m, [0.1, 0.05, 0.12], [0.12 * s, 0.04, 0.06]);
+  }
+  if (o.acc === 'bunny') for (const s of [-1, 1]) ball(body, m, [0.06, 0.18, 0.05], [0.1 * s, 1.08, 0], [0, 0, -0.25 * s]);
+  if (o.acc === 'bear') for (const s of [-1, 1]) ball(body, m, [0.08, 0.08, 0.06], [0.18 * s, 0.98, 0]);
+  if (o.acc === 'antenna') { cyl(body, m, 0.015, 0.2, [0, 1.1, 0]); ball(body, mat(0xf3c94c, 0.5), [0.05, 0.05, 0.05], [0, 1.22, 0]); }
+  if (o.acc === 'sprout') {
+    cyl(body, mat(0x6f8a4f, 0.8), 0.012, 0.12, [0, 1.06, 0]);
+    for (const s of [-1, 1]) ball(body, mat(0x7fa05a, 0.8), [0.08, 0.025, 0.045], [0.06 * s, 1.12, 0], [0, 0, 0.5 * s]);
+  }
+  g.traverse(x => { x.userData.char = o; });
+  scene.add(g);
+  o.g = g; o.body = body;
+  const b = document.createElement('div');
+  b.className = 'bub';
+  stage.appendChild(b);
+  o.bub = b; o.bubText = '';
+}
+
+const chars = CH.map((c, n) => {
+  const s = (saved.chars || [])[n] || {};
+  const o = { ...c, x: STARTS[n][0], z: STARTS[n][1], y: 0, head: n * 1.5, want: n * 1.5, path: [], state: 'idle',
+    wait: 1 + n * 0.8, f: null, act: null, t: 0, e: s.e ?? 72 - n * 6, m: s.m ?? 64 + n * 5, seed: n * 2.3 };
+  buildChar(o);
+  return o;
+});
+let studyMin = saved.study || 0;
+
+function release(c) {
+  if (c.state === 'act' && c.f && c.f.type.seat) [c.x, c.z] = local(c.f, c.f.type.spot);
+  if (c.f && c.f.user === c) c.f.user = null;
+  c.f = null; c.act = null; c.y = 0;
+}
+function walkTo(c, x, z) {
+  release(c);
+  c.dest = [x, z];
+  c.path = findPath(c.x, c.z, x, z);
+  c.state = 'walk';
+}
+function goTo(c, f, quiet) {
+  if (f.user && f.user !== c) { if (!quiet) toast(`${f.type.name}은 누가 쓰는 중이야`); return false; }
+  if (c.f === f && c.state === 'act') return true;
+  release(c);
+  f.user = c; c.f = f;
+  const [sx, sz] = local(f, f.type.spot);
+  c.dest = [sx, sz];
+  c.path = findPath(c.x, c.z, sx, sz);
+  c.state = 'walk';
+  return true;
+}
+function arrive(c) {
+  const f = c.f;
+  if (f && f.user === c) {
+    c.state = 'act';
+    c.act = f.type.act;
+    c.t = ACTS[c.act].dur;
+    if (f.type.seat) { [c.x, c.z] = local(f, f.type.seat); c.y = f.type.sitY; }
+    const a = f.rot * Math.PI / 2;
+    c.want = f.type.face === 'out' ? a : a + Math.PI;
+  } else {
+    c.f = null;
+    c.state = 'idle';
+    c.wait = 2 + Math.random() * 3;
+  }
+  if (sel === c) renderPanel();
+}
+function stopAct(c) {
+  release(c);
+  c.state = 'idle';
+  c.wait = 2 + Math.random() * 3;
+  if (sel === c) renderPanel();
+}
+function think(c) {
+  const opts = c.e < 35 ? ['rest', 'coffee'] : c.m < 40 ? ['read', 'water', 'coffee'] : ['study', 'study', 'read', 'water', 'wander', 'wander'];
+  const a = opts[Math.random() * opts.length | 0];
+  if (a !== 'wander') {
+    const fs = furn.filter(f => f.type.act === a && !f.user);
+    if (fs.length && goTo(c, fs[Math.random() * fs.length | 0], true)) return;
+  }
+  for (let k = 0; k < 30; k++) {
+    const i = Math.random() * N | 0, j = Math.random() * N | 0;
+    if (!blocked[j * N + i]) { walkTo(c, ctr(i), ctr(j)); return; }
+  }
+  c.wait = 2;
+}
+
+// ---------- 선택 표시 ----------
+const accentM = new THREE.MeshBasicMaterial({ color: 0xe98a58, transparent: true, opacity: 0.85 });
+const ring = new THREE.Mesh(new THREE.RingGeometry(0.36, 0.46, 40), accentM);
+ring.rotation.x = -Math.PI / 2;
+ring.visible = false;
+scene.add(ring);
+const pad = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ color: 0xe98a58, transparent: true, opacity: 0.35 }));
+pad.rotation.x = -Math.PI / 2;
+pad.visible = false;
+scene.add(pad);
+
+// ---------- 상태 ----------
+let sel = null, deco = false, fsel = null;
+const toastEl = $('toast');
+let toastT = 0;
+function toast(t) {
+  toastEl.textContent = t;
+  toastEl.classList.add('on');
+  clearTimeout(toastT);
+  toastT = setTimeout(() => toastEl.classList.remove('on'), 1800);
+}
+
+function renderPanel() {
+  if (deco) {
+    panel.innerHTML = fsel
+      ? `<p class="hint"><b>${fsel.type.name}</b> 골랐어 · 바닥을 눌러서 옮겨 봐</p>
+         <div class="row"><button data-k="rot">돌리기</button><button data-k="unsel">다른 가구</button><button data-k="deco" class="main">꾸미기 끝</button></div>`
+      : `<p class="hint">옮기고 싶은 가구를 눌러 봐</p><div class="row"><button data-k="deco" class="main">꾸미기 끝</button></div>`;
+    return;
+  }
+  if (sel) {
+    panel.innerHTML = `<div class="who"><span class="dot" style="background:${hex(sel.c)}"></span>${sel.name}<span id="doing"></span></div>
+      <div class="bars"><label>에너지<i><s id="be"></s></i></label><label>기분<i><s id="bm"></s></i></label></div>
+      <div class="row">${Object.entries(ACTS).map(([k, a]) => `<button data-a="${k}">${a.btn}</button>`).join('')}<button data-k="free" class="main">놓아주기</button></div>
+      <p class="hint" style="margin:10px 0 0">바닥을 누르면 거기로 걸어가고, 가구를 누르면 그걸 써</p>`;
+    updBars();
+    return;
+  }
+  panel.innerHTML = `<p class="hint">캐릭터를 골라서 시켜 봐 · 가만두면 알아서 놀아</p>
+    <div class="row">${chars.map((c, n) => `<button data-c="${n}"><span class="dot" style="background:${hex(c.c)}"></span>${c.name}</button>`).join('')}</div>`;
+}
+function doingText(c) {
+  if (c.state === 'act') return ACTS[c.act].label;
+  if (c.state === 'walk') return '걷는 중';
+  return '빈둥빈둥';
+}
+function updBars() {
+  const fmt = Math.floor(studyMin);
+  $('study').textContent = fmt >= 60 ? `${fmt / 60 | 0}시간 ${fmt % 60}분` : `${fmt}분`;
+  if (!sel || deco) return;
+  const be = $('be'), bm = $('bm'), dg = $('doing');
+  if (be) be.style.width = sel.e + '%';
+  if (bm) bm.style.width = sel.m + '%';
+  if (dg) dg.textContent = doingText(sel);
+}
+
+panel.addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.dataset.c) { sel = chars[+b.dataset.c]; renderPanel(); return; }
+  if (b.dataset.a) {
+    const a = b.dataset.a, fs = furn.filter(f => f.type.act === a);
+    const f = fs.find(f => !f.user || f.user === sel) || fs[0];
+    if (f) goTo(sel, f);
+    return;
+  }
+  const k = b.dataset.k;
+  if (k === 'free') { sel.wait = 1; sel = null; renderPanel(); }
+  if (k === 'deco') toggleDeco();
+  if (k === 'unsel') { fsel = null; renderPanel(); }
+  if (k === 'rot' && fsel) tryMove(fsel, fsel.i, fsel.j, (fsel.rot + 1) % 4, '돌릴 자리가 없어');
+});
+const decoBtn = $('deco');
+function toggleDeco() {
+  deco = !deco;
+  sel = null; fsel = null;
+  decoBtn.setAttribute('aria-pressed', String(deco));
+  decoBtn.textContent = deco ? '꾸미는 중' : '꾸미기';
+  renderPanel();
+}
+decoBtn.addEventListener('click', toggleDeco);
+
+function canPlace(f, i, j, rot) {
+  const [fw, fd] = dimsOf(f.type, rot);
+  if (i < 0 || j < 0 || i + fw > N || j + fd > N) return false;
+  return furn.every(o => {
+    if (o === f) return true;
+    const [ow, od] = dims(o);
+    return i + fw <= o.i || o.i + ow <= i || j + fd <= o.j || o.j + od <= j;
+  });
+}
+function tryMove(f, i, j, rot, fail) {
+  if (!canPlace(f, i, j, rot)) { toast(fail || '거긴 자리가 없어'); return; }
+  if (f.type.spot) {
+    const [cx, cz] = centerOf(f.type, i, j, rot);
+    const [sx, sz] = localAt(cx, cz, rot, f.type.spot);
+    if (Math.abs(sx) > HALF - 0.1 || Math.abs(sz) > HALF - 0.1) { toast('앞에 설 자리가 없어 · 돌려 봐'); return; }
+  }
+  if (f.user) { const u = f.user; release(u); u.state = 'idle'; u.wait = 1; }
+  f.i = i; f.j = j; f.rot = rot;
+  place(f);
+  rebuild();
+  for (const c of chars) if (c.state === 'walk' && c.dest) c.path = findPath(c.x, c.z, c.dest[0], c.dest[1]);
+}
+
+// ---------- 터치 ----------
+const ray = new THREE.Raycaster(), ptr = new THREE.Vector2();
+const pickables = [floor, rug, ...furn.map(f => f.g), ...chars.map(c => c.g)];
+function pick(e) {
+  const r = renderer.domElement.getBoundingClientRect();
+  ptr.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+  ray.setFromCamera(ptr, camera);
+  for (const h of ray.intersectObjects(pickables, true)) {
+    const u = h.object.userData;
+    if (u.char || u.furn || u.floor) return { u, p: h.point };
+  }
+  return null;
+}
+let down = null;
+renderer.domElement.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY, performance.now()]; });
+renderer.domElement.addEventListener('pointerup', e => {
+  if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 8 || performance.now() - down[2] > 500) return;
+  const h = pick(e);
+  if (!h) return;
+  if (deco) {
+    if (h.u.furn) { fsel = h.u.furn; renderPanel(); return; }
+    if (h.u.floor && fsel) {
+      const [fw, fd] = dims(fsel);
+      const i = Math.round((h.p.x + HALF) / CELL - fw / 2), j = Math.round((h.p.z + HALF) / CELL - fd / 2);
+      tryMove(fsel, Math.max(0, Math.min(N - fw, i)), Math.max(0, Math.min(N - fd, j)), fsel.rot);
+    }
+    return;
+  }
+  if (h.u.char) { sel = h.u.char; renderPanel(); return; }
+  if (!sel) { if (h.u.furn) toast('먼저 캐릭터를 골라 줘'); return; }
+  if (h.u.furn) {
+    if (h.u.furn.type.act) goTo(sel, h.u.furn); else toast(`${h.u.furn.type.name}은 장식이야`);
+    return;
+  }
+  const lim = HALF - 0.25;
+  walkTo(sel, Math.max(-lim, Math.min(lim, h.p.x)), Math.max(-lim, Math.min(lim, h.p.z)));
+});
+
+window.claude?.hot?.snapshot?.(() => ({
+  furn: furn.map(f => ({ id: f.id, i: f.i, j: f.j, rot: f.rot })),
+  chars: chars.map(c => ({ e: Math.round(c.e), m: Math.round(c.m) })),
+  study: Math.floor(studyMin)
+}));
+
+// ---------- 화면 크기 ----------
+let VW = 1, VH = 1;
+function resize() {
+  VW = stage.clientWidth; VH = stage.clientHeight;
+  renderer.setSize(VW, VH, false);
+  const asp = VW / VH, vh = Math.max(9.5, 12.5 / asp);
+  camera.left = -vh * asp / 2; camera.right = vh * asp / 2;
+  camera.top = vh / 2; camera.bottom = -vh / 2;
+  camera.updateProjectionMatrix();
+}
+const ro = new ResizeObserver(resize);
+ro.observe(stage);
+resize();
+
+// ---------- 매 프레임 ----------
+const clock = new THREE.Clock();
+const tmp = new THREE.Vector3();
+const wrap = a => ((a + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
+let barT = 0;
+function tick() {
+  const dt = Math.min(clock.getDelta(), 0.1), t = clock.elapsedTime;
+  for (const c of chars) {
+    if (c.state === 'act') {
+      const A = ACTS[c.act];
+      c.e = clamp(c.e + A.e * dt);
+      c.m = clamp(c.m + A.m * dt);
+      if (A.study) studyMin += dt;
+      c.t -= dt;
+      if (c.t <= 0 || (c.act === 'study' && c.e <= 1) || (c.act === 'rest' && c.e >= 100)) stopAct(c);
+    } else {
+      c.e = clamp(c.e - 0.35 * dt);
+      c.m = clamp(c.m - 0.22 * dt);
+    }
+    if (c.state === 'walk') {
+      const p = c.path[0];
+      if (!p) arrive(c);
+      else {
+        const dx = p[0] - c.x, dz = p[1] - c.z, d = Math.hypot(dx, dz), sp = 1.3 * dt;
+        if (d <= sp) { c.x = p[0]; c.z = p[1]; c.path.shift(); if (!c.path.length) arrive(c); }
+        else { c.x += dx / d * sp; c.z += dz / d * sp; c.want = Math.atan2(dx, dz); }
+      }
+    }
+    if (c.state === 'idle' && sel !== c && !deco) { c.wait -= dt; if (c.wait <= 0) think(c); }
+    c.head += wrap(c.want - c.head) * Math.min(1, dt * 10);
+
+    const B = c.body;
+    B.position.y = 0; B.rotation.set(0, 0, 0); B.scale.set(1, 1, 1);
+    if (!reduce) {
+      if (c.state === 'walk') { const w = Math.sin(t * 11 + c.seed); B.position.y = Math.abs(w) * 0.07; B.rotation.z = w * 0.09; }
+      else if (c.state === 'act') {
+        if (c.act === 'study') B.rotation.x = Math.sin(t * 3 + c.seed) * 0.05 - 0.08;
+        else if (c.act === 'rest') { const s = Math.sin(t * 1.5) * 0.03; B.scale.set(1 + s, 1 - s, 1 + s); }
+        else B.rotation.z = Math.sin(t * 2.5 + c.seed) * 0.08;
+      } else { const s = Math.sin(t * 2 + c.seed) * 0.02; B.scale.set(1 - s, 1 + s, 1 - s); }
+    }
+    const closed = (c.state === 'act' && c.act === 'rest') || (!reduce && (t + c.seed) % 4.3 < 0.12);
+    c.eyes.forEach(e => { e.scale.y = closed ? 0.2 : 1; });
+    c.g.position.set(c.x, c.y, c.z);
+    c.g.rotation.y = c.head;
+
+    const txt = c.state === 'act' ? ACTS[c.act].label : c.e < 20 ? '졸려…' : c.m < 20 ? '심심해…' : '';
+    if (txt !== c.bubText) { c.bubText = txt; c.bub.textContent = txt; c.bub.style.display = txt ? 'block' : 'none'; }
+    if (txt) {
+      tmp.set(c.x, c.y + 1.4, c.z).project(camera);
+      c.bub.style.transform = `translate(${(tmp.x + 1) / 2 * VW}px,${(1 - tmp.y) / 2 * VH}px) translate(-50%,-100%)`;
+    }
+  }
+  ring.visible = !!sel;
+  if (sel) ring.position.set(sel.x, 0.02 + sel.y * 0, sel.z);
+  pad.visible = !!(deco && fsel);
+  if (pad.visible) { const [fw, fd] = dims(fsel); pad.scale.set(fw * CELL + 0.1, fd * CELL + 0.1, 1); pad.position.set(fsel.cx, 0.015, fsel.cz); }
+
+  const ox = camera.position.x - controls.target.x, oz = camera.position.z - controls.target.z;
+  for (const w of walls) w.g.visible = w.show(ox, oz);
+
+  barT -= dt;
+  if (barT <= 0) { barT = 0.25; updBars(); }
+  controls.update();
+  renderer.render(scene, camera);
+  requestAnimationFrame(tick);
+}
+msg.remove();
+renderPanel();
+tick();
+}
+}
+</script>
+</body>
+</html>
