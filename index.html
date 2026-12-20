@@ -101,7 +101,8 @@ const ACTS = {
 // 렌더러
 // =========================================================
 const scene = new THREE.Scene();
-const renderer = new THREE.WebGLRenderer({ antialias: true });
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.setClearColor(0x000000, 0);
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.outputEncoding = THREE.sRGBEncoding;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -150,7 +151,7 @@ controls.addEventListener('change', () => {
 const hemi = new THREE.HemisphereLight(0xfff4e4, 0x8a6a4a, 0.3);
 scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffc68a, 3.4);
-sun.position.set(-10, 5, -3.5);
+sun.position.set(-10, 5, 2.5);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
 Object.assign(sun.shadow.camera, { left: -6.5, right: 6.5, top: 6.5, bottom: -6.5, near: 1, far: 30 });
@@ -656,10 +657,20 @@ fusumaWall([HALF, 0, 0], -Math.PI / 2, [-1, 0], pineB);
 
 // ---- 창으로 들어오는 빛줄기 ----
 const sunDir = sun.position.clone().negate().normalize();
-const shaftM = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, opacity: 0.2, color: 0xffcf8f });
+const shaftTex = (() => {
+  const c = document.createElement('canvas'); c.width = 64; c.height = 128;
+  const x = c.getContext('2d'), img = x.createImageData(64, 128);
+  for (let j = 0; j < 128; j++) for (let i = 0; i < 64; i++) {
+    const u = i / 63, v = j / 127, k = Math.pow(Math.sin(Math.PI * u), 1.4) * Math.pow(1 - v, 1.8) * 255;
+    const o = (j * 64 + i) * 4; img.data[o] = img.data[o + 1] = img.data[o + 2] = k; img.data[o + 3] = 255;
+  }
+  x.putImageData(img, 0, 0);
+  return new THREE.CanvasTexture(c);
+})();
+const shaftM = new THREE.MeshBasicMaterial({ map: shaftTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, opacity: 0.14, color: 0xffcf8f });
 const winRects = [];
 {
-  const pos = [], col = [];
+  const pos = [], uvs = [];
   const toFloor = v => v.clone().addScaledVector(sunDir, v.y / -sunDir.y);
   for (let b = 0; b < 4; b++) {
     const za = -4 + b * 2 + 0.1, zb = za + 1.8, y0 = 0.36, y1 = 1.98, x = -3.97;
@@ -668,12 +679,12 @@ const winRects = [];
     const F = W.map(toFloor);
     for (let i = 0; i < 4; i++) {
       const a = W[i], b2 = W[(i + 1) % 4], c = F[(i + 1) % 4], d = F[i];
-      for (const [v, k] of [[a, 1], [b2, 1], [c, 0.08], [a, 1], [c, 0.08], [d, 0.08]]) { pos.push(v.x, v.y, v.z); col.push(k, k, k); }
+      for (const [v, uu, vv] of [[a, 0, 0], [b2, 1, 0], [c, 1, 1], [a, 0, 0], [c, 1, 1], [d, 0, 1]]) { pos.push(v.x, v.y, v.z); uvs.push(uu, 1 - vv); }
     }
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   const shaft = new THREE.Mesh(g, shaftM);
   shaft.renderOrder = 5;
   scene.add(shaft);
@@ -714,7 +725,7 @@ const leafTex = canvasTex(512, 512, (x, w) => {
 }, false);
 const gobo = new THREE.Mesh(new THREE.PlaneGeometry(10, 5), new THREE.MeshBasicMaterial({ map: leafTex, alphaTest: 0.5, colorWrite: false, depthWrite: false, side: THREE.DoubleSide }));
 gobo.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: leafTex, alphaTest: 0.5, side: THREE.DoubleSide });
-gobo.position.set(-6.4, 2.2, 0.5);
+gobo.position.set(-6.4, 2.2, -0.5);
 gobo.rotation.y = Math.PI / 2;
 gobo.castShadow = true;
 gobo.raycast = () => {};
@@ -1094,23 +1105,21 @@ const moodBtn = $('mood');
 const C0 = { bg: lin(0xe6dccb), sun: new THREE.Color(0xffc68a), paper: lin(0xffe6c2), shaft: new THREE.Color(0xffcf8f) };
 const C1 = { bg: lin(0x0f0c0a), sun: new THREE.Color(0x7f9bd0), paper: lin(0x8aa0cc), shaft: new THREE.Color(0x9ab4e0) };
 const castLight = (furn.find(f => f.id === 'andon')?.g.children || []).find(o => o.isPointLight);
-scene.background = C0.bg.clone();
 function applyMood(k) {
   const L = (a, b) => a + (b - a) * k;
-  scene.background.copy(C0.bg).lerp(C1.bg, k);
-  hemi.intensity = L(0.16, 0.035);
-  fill.intensity = L(0.14, 0.03);
-  sun.intensity = L(3.4, 0.45);
+  hemi.intensity = L(0.22, 0.035);
+  fill.intensity = L(0.2, 0.03);
+  sun.intensity = L(2.5, 0.45);
   sun.color.copy(C0.sun).lerp(C1.sun, k);
   paperM.emissive.copy(C0.paper).lerp(C1.paper, k);
-  paperM.emissiveIntensity = L(1.15, 0.28);
+  paperM.emissiveIntensity = L(0.75, 0.28);
   lampPaperM.emissiveIntensity = L(0.3, 1.7);
   for (const l of lampLights) { l.intensity = L(0.12, 2.3); l.distance = L(3.5, 6.5); }
   for (const h of halos) h.material.opacity = L(0.08, 0.85);
-  shaftM.opacity = L(0.22, 0.06);
+  shaftM.opacity = L(0.14, 0.05);
   shaftM.color.copy(C0.shaft).lerp(C1.shaft, k);
-  dustM.opacity = L(0.8, 0.1);
-  renderer.toneMappingExposure = L(1.05, 1.3);
+  dustM.opacity = L(0.55, 0.1);
+  renderer.toneMappingExposure = L(0.95, 1.3);
   for (const m of allStd) m.envMapIntensity = L(0.5, 0.1);
   if (castLight) { const on = k > 0.5; if (castLight.castShadow !== on) castLight.castShadow = on; }
 }
@@ -1273,7 +1282,10 @@ window.claude?.hot?.snapshot?.(() => ({
 // 화면 크기
 // =========================================================
 let VW = 1, VH = 1;
+let userMoved = false;
+controls.addEventListener('start', () => { userMoved = true; });
 function resize() {
+  if (stage.clientWidth < 50 || stage.clientHeight < 50) return;
   VW = stage.clientWidth; VH = stage.clientHeight;
   renderer.setSize(VW, VH, false);
   camera.aspect = VW / VH;
@@ -1282,7 +1294,7 @@ function resize() {
   const vf = camera.fov * Math.PI / 180, hf = 2 * Math.atan(Math.tan(vf / 2) * camera.aspect);
   homeDist = Math.max(15, 6.4 / Math.tan(hf / 2), 4.9 / Math.tan(vf / 2));
   controls.maxDistance = homeDist * 1.5;
-  if (!placed) { placed = true; goHome(); }
+  if (!placed || !userMoved) { placed = true; goHome(); }
 }
 const ro = new ResizeObserver(resize);
 ro.observe(stage);
@@ -1379,7 +1391,7 @@ function tick() {
       dustPos[i * 3 + 2] = dustBase[i * 3 + 2] + Math.cos(t * 0.25 + i * 0.6) * 0.06;
     }
     dustGeo.attributes.position.needsUpdate = true;
-    gobo.position.z = 0.5 + Math.sin(t * 0.7) * 0.06;
+    gobo.position.z = -0.5 + Math.sin(t * 0.7) * 0.06;
     gobo.rotation.x = Math.sin(t * 0.5) * 0.025;
   }
   const ox = camera.position.x - controls.target.x, oz = camera.position.z - controls.target.z;
