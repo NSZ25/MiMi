@@ -107,7 +107,19 @@ const META = await loadJSON('room.json?v=1');
 const MATS = META.mats;
 // 실사 질감 사진 자리: room.json 의 photo 에 { 재질이름: '파일이름' } 을 적고 tex/photo/ 에 사진을 넣으면 코드 질감 대신 사진을 씀
 for (const [k, f] of Object.entries(META.photo || {})) if (MATS[k]) MATS[k].tex = 'photo/' + f;
+// 셰이더로 살리는 결: 노멀맵(울퉁불퉁함), 거칠기맵(반들거림 차이), relief(구운 빛 위에 결 따라 아주 살짝 명암)
+const DETAIL = {
+  'tatami.jpg':     { n: 'tatami_n.jpg', r: 'tatami_r.jpg', ns: 1.0, relief: 0.9 },
+  'wood_post.jpg':  { n: 'wood_post_n.jpg', r: 'wood_post_r.jpg', ns: 0.5, relief: 0.4 },
+  'wood_ceil.jpg':  { n: 'wood_ceil_n.jpg', ns: 0.5, relief: 0.4 },
+  'wood_floor.jpg': { n: 'wood_floor_n.jpg', r: 'wood_floor_r.jpg', ns: 0.7, relief: 0.6 },
+  'wood_light.jpg': { n: 'wood_post_n.jpg', ns: 0.35, relief: 0.3 },
+  'plaster.jpg':    { n: 'plaster_n.jpg', ns: 0.9, relief: 0.6 },
+  'gold.jpg':       { n: 'gold_n.jpg', r: 'gold_r.jpg', ns: 0.4, relief: 0.3 }
+};
 const texNames = [...new Set(Object.values(MATS).map(m => m.tex).filter(Boolean))];
+for (const t of [...texNames]) { const d = DETAIL[t]; if (d) { if (d.n && !texNames.includes(d.n)) texNames.push(d.n); if (d.r && !texNames.includes(d.r)) texNames.push(d.r); } }
+const DATA_TEX = new Set(Object.values(DETAIL).flatMap(d => [d.n, d.r]).filter(Boolean));
 total = texNames.length + 4;
 const [gltf, lmNear, lmPaper, lmFar, ...albedo] = await Promise.all([
   loadGLB('room.glb?v=1'), loadTex('lm/lm_near.webp?v=1'), loadTex('lm/lm_paper.webp?v=1'), loadTex('lm/lm_far.webp?v=1'),
@@ -115,7 +127,7 @@ const [gltf, lmNear, lmPaper, lmFar, ...albedo] = await Promise.all([
 ]);
 const TEX = {};
 texNames.forEach((n, i) => {
-  const t = albedo[i]; t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  const t = albedo[i]; t.colorSpace = DATA_TEX.has(n) ? THREE.NoColorSpace : THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.flipY = false; t.anisotropy = ANISO; t.needsUpdate = true; TEX[n] = t;
 });
 for (const t of [lmNear, lmPaper, lmFar]) {
@@ -129,11 +141,21 @@ for (const t of [lmNear, lmPaper, lmFar]) {
 const LO = META.lo, HI = META.hi;
 const decode = `vec4 lightMapTexel = texture2D( lightMap, vLightMapUv );
   lightMapTexel.rgb = exp2( lightMapTexel.rgb * ${(HI - LO).toFixed(3)} + ${LO.toFixed(3)} );`;
+const decodeRelief = decode + `
+  #ifdef USE_NORMALMAP
+  { vec3 Dv = normalize( mat3( viewMatrix ) * uRelDir );
+    float rr = dot( normal, Dv ) - dot( nonPerturbedNormal, Dv );
+    lightMapTexel.rgb *= clamp( 1.0 + uRelief * rr, 0.55, 1.45 ); }
+  #endif`;
+const REL_DIR = new V3(-0.25, 0.55, 0.8).normalize();   // 방 안으로 빛이 주로 들어오는 쪽 (남쪽 열린 곳과 위)
 const lmChunk = THREE.ShaderChunk.lights_fragment_maps
-  .replace('vec4 lightMapTexel = texture2D( lightMap, vLightMapUv );', decode)
+  .replace('vec4 lightMapTexel = texture2D( lightMap, vLightMapUv );', decodeRelief)
   .replace('iblIrradiance += getIBLIrradiance( geometryNormal );', '');   // 주변광은 라이트맵에 이미 들어 있음
-function patchStd(m) {
-  m.onBeforeCompile = sh => { sh.fragmentShader = sh.fragmentShader.replace('#include <lights_fragment_maps>', lmChunk); };
+function patchStd(m, relief = 0) {
+  m.onBeforeCompile = sh => {
+    sh.uniforms.uRelief = { value: relief }; sh.uniforms.uRelDir = { value: REL_DIR };
+    sh.fragmentShader = 'uniform float uRelief;\nuniform vec3 uRelDir;\n' + sh.fragmentShader.replace('#include <lights_fragment_maps>', lmChunk);
+  };
   m.customProgramCacheKey = () => 'bk-std';
 }
 function patchBasic(m) {
@@ -153,7 +175,12 @@ function makeMat(name, lm) {
   });
   if (d.color) m.color.setRGB(...d.color);
   if (d.tint) m.color.multiply(new THREE.Color().setRGB(...d.tint));
-  patchStd(m); stdMats.push(m); return m;
+  const det = d.tex && DETAIL[d.tex];
+  if (det) {
+    if (det.n) { m.normalMap = TEX[det.n]; m.normalScale.set(det.ns, det.ns); }
+    if (det.r) { m.roughnessMap = TEX[det.r]; m.roughness = 1.0; }
+  }
+  patchStd(m, det ? det.relief : 0); stdMats.push(m); return m;
 }
 const lmFor = { Near: lmNear, Paper: lmPaper, Far: lmFar };
 const matCache = {};
