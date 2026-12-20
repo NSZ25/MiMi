@@ -42,11 +42,6 @@ setTimeout(function () { if (!window.__bkStarted) { var m = document.getElementB
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { FXAAPass } from 'three/addons/postprocessing/FXAAPass.js';
 
 const $ = id => document.getElementById(id);
 const msg = $('msg');
@@ -71,8 +66,8 @@ const FL = 0.45, KM = FL + 1.8, CEIL = FL + 2.6, EYE = 0.95;
 // ---------------------------------------------------------------
 const renderer = H
   ? new THREE.WebGLRenderer({ canvas: H.canvas, context: H.gl, antialias: false })
-  : new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
-const DPR = Math.min(devicePixelRatio || 1, touchy ? 2 : 2);
+  : new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+const DPR = Math.min(devicePixelRatio || 1, touchy ? 1.8 : 2);
 renderer.setPixelRatio(DPR);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.AgXToneMapping;
@@ -85,17 +80,8 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(60, 1, 0.05, 200);
 camera.rotation.order = 'YXZ';
 
-// 빛 번짐: 1인칭 시험판에서 피피가 고른 세기 그대로 (아주 약하게)
-const BLOOM = { strength: 0.15, radius: 0.4, threshold: 1.35 };
-let composer = null;
-if (!H && renderer.capabilities.isWebGL2) {
-  const rt = new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType });
-  composer = new EffectComposer(renderer, rt);
-  composer.addPass(new RenderPass(scene, camera));
-  composer.addPass(new UnrealBloomPass(new THREE.Vector2(256, 256), BLOOM.strength, BLOOM.radius, BLOOM.threshold));
-  composer.addPass(new OutputPass());
-  composer.addPass(new FXAAPass());
-}
+// 빛 번짐(블룸) 후처리는 아이폰에서 질감이 네모 블록처럼 깨지는 원인으로 보여서 뺐음 (1인칭 시험판에서도 같은 일이 있었음)
+const composer = null;
 
 // ---------------------------------------------------------------
 // 불러오기
@@ -218,33 +204,11 @@ gltf.scene.updateMatrixWorld(true);
 // 공기 속 빛 기둥과 먼지 (1인칭 시험판과 같은 방식, 구운 햇살 자리에 맞춤)
 // ---------------------------------------------------------------
 const sunDir = new V3(...META.sun).normalize();
-const shaftMat = new THREE.ShaderMaterial({
-  uniforms: { uCol: { value: new THREE.Color(1.0, 0.72, 0.42) }, uTime: { value: 0 }, uS: { value: composer ? 0.14 : 0.3 } },
-  vertexShader: `varying vec3 vW; varying vec3 vN; varying float vT; attribute float aT;
-    void main(){ vec4 w = modelMatrix * vec4(position,1.0); vW = w.xyz; vN = normalize(mat3(modelMatrix)*normal); vT = aT; gl_Position = projectionMatrix * viewMatrix * w; }`,
-  fragmentShader: `uniform vec3 uCol; uniform float uTime; uniform float uS; varying vec3 vW; varying vec3 vN; varying float vT;
-    void main(){ vec3 V = normalize(cameraPosition - vW); float f = pow(abs(dot(normalize(vN), V)), 1.6);
-      float n = 0.75 + 0.25 * sin(vW.x * 3.1 + vW.y * 1.7 + uTime * 0.4) * sin(vW.z * 2.3 - uTime * 0.3);
-      float h = smoothstep(0.0, 0.45, vW.y - 0.45);               // 바닥 닿는 곳은 부드럽게 사라짐
-      float near = smoothstep(0.25, 1.4, length(cameraPosition - vW));   // 눈앞에서는 옅게
-      gl_FragColor = vec4(uCol * f * (0.2 + 0.8 * vT) * n * uS * h * near, 1.0); }`,
-  transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide
-});
 const shafts = [];
-function shaft(pts) {
+function shaft(pts) {   // 먼지가 떠다닐 자리 계산용 (빛 기둥 모양)
   const P = pts.map(p => new V3(...p));
   const Q = P.map(p => p.clone().addScaledVector(sunDir, -(p.y - FL) / sunDir.y));
-  for (const q of Q) q.y = FL + 0.005;
-  const v = [...P, ...Q], t = [1, 1, 1, 1, 0.1, 0.1, 0.1, 0.1];
-  const idx = [0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7];
-  const pos = [], aT = [];
-  for (const i of idx) { pos.push(v[i].x, v[i].y, v[i].z); aT.push(t[i]); }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('aT', new THREE.Float32BufferAttribute(aT, 1));
-  g.computeVertexNormals();
-  const o = new THREE.Mesh(g, shaftMat); o.renderOrder = 5; o.frustumCulled = false;
-  scene.add(o); shafts.push({ P, Q });
+  shafts.push({ P, Q });
 }
 for (const s of META.shafts) shaft(s);
 const DUST = 380, dustPos = new Float32Array(DUST * 3), dustSeed = new Float32Array(DUST * 4);
@@ -262,6 +226,112 @@ const dot = (() => { const c = document.createElement('canvas'); c.width = c.hei
 const dustGeo = new THREE.BufferGeometry(); dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
 const dust = new THREE.Points(dustGeo, new THREE.PointsMaterial({ map: dot, color: 0xffd9a8, size: 0.012, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending }));
 dust.frustumCulled = false; scene.add(dust);
+
+// ---- 해의 그림자 지도: 처음에 한 번만 찍음 (집·쇼지 살·탁자가 햇빛을 가리는 모양) ----
+const hide = [];   // 깊이를 찍을 때 빼는 것들
+scene.traverse(o => { if (o.isPoints || (o.material && o.material.isShaderMaterial)) hide.push(o); });
+const depthMat = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: THREE.DoubleSide });
+function depthPass(cam, rt) {
+  const vis = hide.map(o => o.visible); hide.forEach(o => o.visible = false);
+  const bg = scene.background; scene.overrideMaterial = depthMat;
+  const oc = renderer.getClearColor(new THREE.Color()), oa = renderer.getClearAlpha();
+  renderer.setClearColor(0xffffff, 1);
+  renderer.setRenderTarget(rt); renderer.clear(); renderer.render(scene, cam); renderer.setRenderTarget(null);
+  renderer.setClearColor(oc, oa);
+  scene.overrideMaterial = null; scene.background = bg; hide.forEach((o, i) => o.visible = vis[i]);
+}
+const SHR = 1024;
+const shadowRT = new THREE.WebGLRenderTarget(SHR, SHR, { type: THREE.UnsignedByteType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, generateMipmaps: false });
+const sunCam = new THREE.OrthographicCamera(-5.5, 5.5, 5.5, -5.5, 6, 34);
+sunCam.position.set(0, FL + 1, 0.4).addScaledVector(sunDir, 20); sunCam.lookAt(0, FL + 1, 0.4); sunCam.updateMatrixWorld(); sunCam.updateProjectionMatrix();
+depthPass(sunCam, shadowRT);
+const shadowVP = new THREE.Matrix4().multiplyMatrices(sunCam.projectionMatrix, sunCam.matrixWorldInverse);
+
+// ---- 매 장면: 반 크기로 깊이 찍기 → 빛줄기를 광선 따라 계산 → 화면에 부드럽게 더하기 ----
+const half = new THREE.Vector2(2, 2);
+const sceneDepthRT = new THREE.WebGLRenderTarget(2, 2, { type: THREE.UnsignedByteType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, generateMipmaps: false });
+const volRT = new THREE.WebGLRenderTarget(2, 2, { type: THREE.UnsignedByteType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false });
+const quadGeo = new THREE.PlaneGeometry(2, 2);
+const orthoCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+const VOL = { x0: -2.66, x1: 2.66, y0: FL, y1: KM + 0.55, z0: -2.2, z1: 2.3 };   // 빛줄기가 생기는 공기 (방 안)
+const volMat = new THREE.ShaderMaterial({
+  depthTest: false, depthWrite: false,
+  uniforms: {
+    tDepth: { value: sceneDepthRT.texture }, tShadow: { value: shadowRT.texture }, shadowVP: { value: shadowVP },
+    uCam: { value: new V3() }, invProj: { value: new THREE.Matrix4() }, camWorld: { value: new THREE.Matrix4() }, camNear: { value: 0.05 }, camFar: { value: 200 },
+    bmin: { value: new V3(VOL.x0, VOL.y0, VOL.z0) }, bmax: { value: new V3(VOL.x1, VOL.y1, VOL.z1) },
+    uTime: { value: 0 }, shTexel: { value: 1 / SHR }
+  },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+  fragmentShader: `#include <packing>
+    varying vec2 vUv;
+    uniform sampler2D tDepth; uniform sampler2D tShadow; uniform mat4 shadowVP; uniform mat4 invProj; uniform mat4 camWorld;
+    uniform vec3 uCam; uniform float camNear; uniform float camFar; uniform vec3 bmin; uniform vec3 bmax; uniform float uTime; uniform float shTexel;
+    float ign(vec2 p){ return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+    float sunVis(vec3 p, float r){
+      vec4 s = shadowVP * vec4(p, 1.0); vec3 c = s.xyz / s.w * 0.5 + 0.5;
+      if (c.x < 0.0 || c.y < 0.0 || c.x > 1.0 || c.y > 1.0) return 0.0;
+      vec2 o = vec2(cos(r * 6.2832), sin(r * 6.2832)) * shTexel * (1.5 + 3.0 * r);   // 가장자리를 부드럽게: 작은 원 안에서 흩뿌려 읽기
+      float d = unpackRGBAToDepth(texture2D(tShadow, c.xy + o));
+      return step(c.z - 0.0006, d);
+    }
+    void main(){
+      vec4 ndc = vec4(vUv * 2.0 - 1.0, 1.0, 1.0);
+      vec4 vp = invProj * ndc; vec3 dirV = normalize(vp.xyz / vp.w);
+      vec3 ro = uCam, rd = normalize((camWorld * vec4(dirV, 0.0)).xyz);
+      float z = unpackRGBAToDepth(texture2D(tDepth, vUv));
+      float tScene = z >= 0.9999 ? 1e4 : (-perspectiveDepthToViewZ(z, camNear, camFar)) / max(1e-4, -dirV.z);
+      vec3 inv = 1.0 / rd; vec3 t0 = (bmin - ro) * inv, t1 = (bmax - ro) * inv;
+      vec3 tmn = min(t0, t1), tmx = max(t0, t1);
+      float a = max(max(max(tmn.x, tmn.y), tmn.z), 0.0), b = min(min(min(tmx.x, tmx.y), tmx.z), tScene);
+      if (b <= a) { gl_FragColor = vec4(0.0); return; }
+      const int N = 22; float dt = (b - a) / float(N);
+      float j = ign(gl_FragCoord.xy + fract(uTime * 7.0) * 61.0);
+      float acc = 0.0;
+      for (int i = 0; i < N; i++) {
+        float t = a + (float(i) + j) * dt; vec3 p = ro + rd * t;
+        float v = sunVis(p, fract(j + float(i) * 0.618));
+        float n = 0.8 + 0.2 * sin(p.x * 3.1 + p.y * 1.7 + uTime * 0.4) * sin(p.z * 2.3 - uTime * 0.3);
+        float h = smoothstep(0.0, 0.25, p.y - bmin.y);          // 바닥 가까이는 옅게
+        acc += v * n * h * dt;
+      }
+      gl_FragColor = vec4(vec3(clamp(acc * 0.6, 0.0, 1.0)), 1.0);
+    }`
+});
+const volQuad = new THREE.Mesh(quadGeo, volMat); volQuad.frustumCulled = false;
+const volScene = new THREE.Scene(); volScene.add(volQuad);
+const compMat = new THREE.ShaderMaterial({
+  transparent: true, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false,
+  uniforms: { tVol: { value: volRT.texture }, texel: { value: new THREE.Vector2() }, uCol: { value: new THREE.Color(1.0, 0.76, 0.5) }, uS: { value: 1.4 } },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+  fragmentShader: `varying vec2 vUv; uniform sampler2D tVol; uniform vec2 texel; uniform vec3 uCol; uniform float uS;
+    void main(){
+      float v = 0.0;   // 3x3 부드럽게 흐림 (반 크기라서 실제로는 더 넓게 퍼짐)
+      for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++) v += texture2D(tVol, vUv + vec2(float(x), float(y)) * texel * 1.5).r * (x == 0 && y == 0 ? 0.25 : (x == 0 || y == 0 ? 0.125 : 0.0625));
+      vec3 c = uCol * v * uS;
+      gl_FragColor = vec4(c / (1.0 + c * 0.6), 1.0);
+    }`
+});
+const compQuad = new THREE.Mesh(quadGeo, compMat); compQuad.frustumCulled = false;
+const compScene = new THREE.Scene(); compScene.add(compQuad);
+function sizeFX(w, h) {
+  half.set(Math.max(2, Math.round(w * DPR * 0.5)), Math.max(2, Math.round(h * DPR * 0.5)));
+  sceneDepthRT.setSize(half.x, half.y); volRT.setSize(half.x, half.y);
+  compMat.uniforms.texel.value.set(1 / half.x, 1 / half.y);
+}
+function renderFX() {
+  depthPass(camera, sceneDepthRT);
+  const u = volMat.uniforms;
+  u.uCam.value.setFromMatrixPosition(camera.matrixWorld); u.invProj.value.copy(camera.projectionMatrixInverse); u.camWorld.value.copy(camera.matrixWorld);
+  u.camNear.value = camera.near; u.camFar.value = camera.far; u.uTime.value = performance.now() * 0.001;
+  renderer.setRenderTarget(volRT); renderer.setClearColor(0x000000, 1); renderer.clear(); renderer.render(volScene, orthoCam); renderer.setRenderTarget(null);
+}
+
+// ---- 마당: 눈부시지 않게 은은히 빛나는 공기 (먼 곳일수록 따뜻하게 뿌옇게) ----
+scene.fog = new THREE.FogExp2(new THREE.Color().setRGB(1.55, 1.3, 1.02), 0.055);
+for (const k in matCache) matCache[k].fog = k.startsWith('Far:');
+for (const k in matCache) if (k.startsWith('Far:')) matCache[k].lightMapIntensity = Math.PI * 1.18;
+
 
 // ---------------------------------------------------------------
 // 조작: 왼쪽 손가락 = 걷기, 오른쪽 손가락 = 둘러보기 (1인칭 시험판과 같음)
@@ -346,8 +416,7 @@ function update(dt) {
     dustPos[i * 3 + 2] = dustSeed[o + 2] + Math.cos(t * 0.11 + ph * 0.6) * 0.12;
   }
   dustGeo.attributes.position.needsUpdate = true;
-  shaftMat.uniforms.uTime.value = t;
-}
+  }
 
 function resize() {
   const w = H ? H.w : innerWidth, h = H ? H.h : innerHeight, aspect = w / h;
@@ -355,7 +424,7 @@ function resize() {
   camera.fov = Math.max(52, Math.min(86, 2 * Math.atan(Math.tan(37.5 * Math.PI / 180) / aspect) * 180 / Math.PI));
   camera.updateProjectionMatrix();
   renderer.setSize(w, h, !H);
-  if (composer) { composer.setPixelRatio(DPR); composer.setSize(w, h); }
+  sizeFX(w, h);
 }
 resize();
 addEventListener('resize', resize);
@@ -366,7 +435,12 @@ if (!H) {
   g.putImageData(img, 0, 0); $('grain').style.width = '100%'; $('grain').style.height = '100%'; $('grain').style.imageRendering = 'pixelated';
 }
 
-function render() { if (composer) composer.render(); else renderer.render(scene, camera); }
+function render() {
+  camera.updateMatrixWorld();
+  renderFX();
+  renderer.autoClear = true; renderer.render(scene, camera);
+  renderer.autoClear = false; renderer.render(compScene, orthoCam); renderer.autoClear = true;
+}
 let last = performance.now(), first = true;
 function frame(now) {
   const dt = Math.min(0.05, Math.max(0, (now - last) / 1000)); last = now;
