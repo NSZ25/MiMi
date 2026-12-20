@@ -27,7 +27,9 @@ button[aria-pressed=true]{background:var(--accent);color:#fff;box-shadow:0 2px 0
 <style>
 #stage{flex:1;position:relative;overflow:hidden}
 #stage canvas{display:block;width:100%;height:100%;touch-action:none}
-#vig{position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse at 50% 45%,transparent 55%,rgba(40,24,12,.28))}
+#haze{position:absolute;inset:0;pointer-events:none;mix-blend-mode:screen;background:radial-gradient(ellipse 70% 60% at 22% 38%,rgba(255,224,176,.32),rgba(255,224,176,0) 70%);transition:opacity .8s}
+body.night #haze{opacity:.35;background:radial-gradient(ellipse 60% 50% at 50% 55%,rgba(255,180,110,.25),rgba(255,180,110,0) 70%)}
+#vig{position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse at 50% 45%,transparent 58%,rgba(90,56,30,.22))}
 body.night #vig{background:radial-gradient(ellipse at 50% 45%,transparent 45%,rgba(0,0,0,.55))}
 #msg{position:absolute;inset:0;display:grid;place-items:center;color:var(--soft);font-size:18px;pointer-events:none;text-align:center;padding:20px}
 .bub{position:absolute;left:0;top:0;background:#fff;color:#3a2f27;font-size:14px;padding:3px 10px;border-radius:12px;white-space:nowrap;pointer-events:none;box-shadow:0 2px 6px #0000001f;display:none}
@@ -48,6 +50,7 @@ body.night #ui button{background:rgba(42,35,29,.75);color:#f1e6d6}
 #ui button[aria-pressed=true]{background:#b8613d;color:#fff}
 </style>
 <div id="stage">
+  <div id="haze"></div>
   <div id="vig"></div>
   <div id="msg">방 꾸미는 중… 잠깐만!</div>
   <div id="toast"></div>
@@ -148,17 +151,17 @@ controls.addEventListener('change', () => {
 });
 
 // 빛
-const hemi = new THREE.HemisphereLight(0xfff4e4, 0x8a6a4a, 0.3);
+const hemi = new THREE.HemisphereLight(0xfff0dc, 0xb08a64, 0.45);
 scene.add(hemi);
-const sun = new THREE.DirectionalLight(0xffc68a, 3.4);
+const sun = new THREE.DirectionalLight(0xffd8a8, 2.2);
 sun.position.set(-10, 5, 2.5);
 sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.mapSize.set(1024, 1024);
 Object.assign(sun.shadow.camera, { left: -6.5, right: 6.5, top: 6.5, bottom: -6.5, near: 1, far: 30 });
 sun.shadow.bias = -0.0004;
 sun.shadow.normalBias = 0.015;
 scene.add(sun);
-const fill = new THREE.DirectionalLight(0xfff0dc, 0.4);
+const fill = new THREE.DirectionalLight(0xffe6cc, 0.25);
 fill.position.set(7, 7, 8);
 scene.add(fill);
 
@@ -215,29 +218,29 @@ function genTex(w, h, fn, strength) {
   nx.putImageData(nimg, 0, 0);
   return { map, normal: finishTex(nc) };
 }
-function woodFn(A, B, s) {
+function woodFn(A, B, s, fib = 0.32) {
   return (u, v, col) => {
     const w1 = fbm(u * 6, v * 2, 6, 2, s, 4);
     let ring = 0.5 + 0.5 * Math.sin((u * 40 + w1 * 7) * Math.PI);
-    ring = ring * ring * ring;
+    ring = ring * ring;
     const fiber = vnoise(u * 256, v * 6, 256, 6, s + 5);
-    const t = Math.min(1, 0.5 * ring + 0.32 * fiber + 0.25 * w1);
+    const t = Math.min(1, 0.55 * ring + fib * fiber + 0.2 * w1);
     const c = mixC(A, B, t);
     col[0] = c[0]; col[1] = c[1]; col[2] = c[2];
-    return 1 - ring * 0.55 - fiber * 0.45;
+    return 1 - ring * 0.6 - fiber * fib;
   };
 }
 const TX = {
-  dark: genTex(512, 512, woodFn([118, 80, 52], [56, 34, 20], 3), 2.2),
-  light: genTex(512, 512, woodFn([234, 206, 162], [196, 158, 108], 11), 1.6),
+  dark: genTex(512, 512, woodFn([122, 62, 44], [80, 38, 27], 3, 0.1), 0.9),
+  light: genTex(512, 512, woodFn([234, 208, 170], [214, 184, 142], 11, 0.08), 0.7),
   plaster: genTex(512, 512, (u, v, col) => {
     const n = fbm(u * 8, v * 8, 8, 8, 21, 5);
     const sp = hash(Math.floor(u * 512), Math.floor(v * 512), 7);
-    const speck = sp > 0.985 ? 0.75 : sp < 0.01 ? 1.08 : 1;
-    const k = (0.93 + 0.1 * n) * speck;
-    col[0] = 238 * k; col[1] = 226 * k; col[2] = 204 * k;
-    return n * 0.6 + (speck !== 1 ? 0.4 : 0);
-  }, 1.4),
+    const speck = sp > 0.995 ? 0.94 : 1;
+    const k = (0.97 + 0.04 * n) * speck;
+    col[0] = 242 * k; col[1] = 231 * k; col[2] = 213 * k;
+    return n * 0.5;
+  }, 0.5),
   tatami: genTex(256, 512, (u, v, col) => {
     if (u < 0.075 || u > 0.925) {
       const st = Math.floor(v * 160) % 2 ? 1 : 0.86;
@@ -249,9 +252,9 @@ const TX = {
     const bump = Math.sin(fr * Math.PI);
     const rowv = hash(Math.floor(r), 3, 9) * 0.07;
     const n = fbm(u * 3, v * 6, 3, 6, 31, 3);
-    const warp = Math.abs(((u * 12) % 1) - 0.5) < 0.03 ? 0.88 : 1;
-    const k = (0.86 + 0.18 * bump + rowv) * warp * (0.94 + n * 0.12);
-    col[0] = 196 * k; col[1] = 184 * k; col[2] = 124 * k;
+    const warp = Math.abs(((u * 12) % 1) - 0.5) < 0.03 ? 0.94 : 1;
+    const k = (0.92 + 0.08 * bump + rowv * 0.6) * warp * (0.96 + n * 0.08);
+    col[0] = 206 * k; col[1] = 190 * k; col[2] = 134 * k;
     return bump * 0.8 + n * 0.2;
   }, 2.6)
 };
@@ -267,8 +270,8 @@ const rnd = () => (rs = (rs * 16807) % 2147483647) / 2147483647;
 
 // 창호지
 const paperTex = canvasTex(256, 256, (x, w, h) => {
-  x.fillStyle = '#fbf5e8'; x.fillRect(0, 0, w, h);
-  x.strokeStyle = 'rgba(170,150,120,.08)'; x.lineWidth = 1;
+  x.fillStyle = '#fdf4e4'; x.fillRect(0, 0, w, h);
+  x.strokeStyle = 'rgba(170,150,120,.05)'; x.lineWidth = 1;
   for (let i = 0; i < 160; i++) { const a = rnd() * 6.28, l = 6 + rnd() * 20, sx = rnd() * w, sy = rnd() * h; x.beginPath(); x.moveTo(sx, sy); x.quadraticCurveTo(sx + Math.cos(a) * l * 0.5 + 4, sy + Math.sin(a) * l * 0.5, sx + Math.cos(a) * l, sy + Math.sin(a) * l); x.stroke(); }
 });
 // 맹장지 소나무 그림
@@ -530,6 +533,20 @@ const walls = [];
 const POST = 0.13;
 function wallGroup(n) { const g = new THREE.Group(); scene.add(g); walls.push({ g, n }); return g; }
 
+// 창 번짐용 부드러운 사각 빛
+const glowTex = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const x = c.getContext('2d'), img = x.createImageData(128, 128);
+  for (let j = 0; j < 128; j++) for (let i = 0; i < 128; i++) {
+    const u = Math.abs(i / 127 - 0.5) * 2, v = Math.abs(j / 127 - 0.5) * 2;
+    const k = Math.pow(Math.max(0, 1 - Math.pow(u, 4)), 2) * Math.pow(Math.max(0, 1 - Math.pow(v, 4)), 2) * 255;
+    const o = (j * 128 + i) * 4; img.data[o] = img.data[o + 1] = img.data[o + 2] = k; img.data[o + 3] = 255;
+  }
+  x.putImageData(img, 0, 0);
+  return new THREE.CanvasTexture(c);
+})();
+const glowM = new THREE.MeshBasicMaterial({ map: glowTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.4, color: 0xffd9a8 });
+
 // ---- 뒷벽: 원형 창, 벽등, 도코노마, 장식 선반 ----
 const backW = wallGroup([0, 1]);
 {
@@ -539,8 +556,11 @@ const backW = wallGroup([0, 1]);
   box(g, darkM, [ROOM, 0.085, 0.055], [0, 2.05, z + 0.027], null, 0.008).castShadow = false;
   caster(box(g, darkM, [ROOM + 0.3, 0.17, 0.15], [0, WH - 0.085, z], null, 0.01));
   for (const x of [-4, -2, 0.5, 4]) caster(box(g, darkM, [POST, WH, POST], [x, WH / 2, z + 0.03], null, 0.01));
+  box(g, lightM, [6.0, 0.5, 0.02], [-1.0, 0.25, z + 0.01], null, 0.004).castShadow = false;
   // 원형 창
   const cx = -0.75, cy = 1.4, r = 0.5;
+  const rg = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 1.7), glowM);
+  rg.position.set(cx, cy, z + 0.12); rg.renderOrder = 4; rg.raycast = () => {}; g.add(rg);
   const disc = new THREE.Mesh(new THREE.CircleGeometry(r, 48), paperM);
   disc.position.set(cx, cy, z + 0.004); g.add(disc);
   mesh(g, new THREE.TorusGeometry(r + 0.02, 0.045, 12, 64), darkM, [cx, cy, z + 0.03]).castShadow = false;
@@ -605,7 +625,7 @@ const backW = wallGroup([0, 1]);
 const leftW = wallGroup([1, 0]);
 {
   const g = leftW, x = -HALF;
-  caster(box(g, plasterM, [0.15, 0.72, ROOM + 0.3], [x - 0.075, -0.06, 0], null, 0.004));
+  caster(box(g, lightM, [0.15, 0.72, ROOM + 0.3], [x - 0.075, -0.06, 0], null, 0.004));
   caster(box(g, darkM, [0.13, 0.05, ROOM], [x + 0.02, 0.3, 0], null, 0.006));
   caster(box(g, plasterM, [0.15, WH - 2.05, ROOM + 0.3], [x - 0.075, (WH + 2.05) / 2, 0], null, 0.004));
   caster(box(g, darkM, [0.07, 0.085, ROOM], [x + 0.03, 2.05, 0], null, 0.008));
@@ -618,13 +638,22 @@ const leftW = wallGroup([1, 0]);
       const cz = -4 + b * 2 + POST / 2 + pw / 2 + s * pw, px = x + (s ? 0.055 : 0.025);
       const pp = plane(g, paperM, pw - 0.02, ph - 0.02, [px - 0.008, (y0 + y1) / 2, cz], [0, Math.PI / 2, 0]);
       pp.castShadow = false;
-      bl.push([px, (y0 + y1) / 2, cz - pw / 2 + 0.018, 0.03, ph, 0.036], [px, (y0 + y1) / 2, cz + pw / 2 - 0.018, 0.03, ph, 0.036]);
-      bl.push([px, y0 + 0.03, cz, 0.03, 0.06, pw], [px, y1 - 0.025, cz, 0.03, 0.05, pw]);
-      for (let k = 1; k < 4; k++) bl.push([px, (y0 + y1) / 2, cz - pw / 2 + (pw / 4) * k, 0.022, ph, 0.013]);
-      for (let k = 1; k < 10; k++) bl.push([px, y0 + (ph / 10) * k, cz, 0.022, 0.013, pw]);
+      bl.push([px, (y0 + y1) / 2, cz - pw / 2 + 0.024, 0.04, ph, 0.048], [px, (y0 + y1) / 2, cz + pw / 2 - 0.024, 0.04, ph, 0.048]);
+      bl.push([px, y0 + 0.035, cz, 0.04, 0.07, pw], [px, y1 - 0.03, cz, 0.04, 0.06, pw]);
+      for (let k = 1; k < 3; k++) bl.push([px, (y0 + y1) / 2, cz - pw / 2 + (pw / 3) * k, 0.035, ph, 0.03]);
+      for (let k = 1; k < 6; k++) bl.push([px, y0 + (ph / 6) * k, cz, 0.035, 0.03, pw]);
     }
   }
-  caster(bars(g, lightM, bl));
+  caster(bars(g, darkM, bl));
+  // 창 주변이 뽀얗게 번지는 빛
+  for (let b = 0; b < 4; b++) {
+    const gp = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 2.6), glowM);
+    gp.position.set(x + 0.12, 1.17, -3 + b * 2);
+    gp.rotation.y = Math.PI / 2;
+    gp.renderOrder = 4;
+    gp.raycast = () => {};
+    g.add(gp);
+  }
 }
 
 // ---- 앞쪽·오른쪽 벽: 소나무 맹장지 (방을 돌리면 보임) ----
@@ -757,9 +786,9 @@ function bZataku(g) {
     mesh(g, cup, cupM, [x, 0.4, z]);
     mesh(g, new THREE.CircleGeometry(0.029, 20), mat(0x8a7a3c, 0.2), [x, 0.435, z], [-Math.PI / 2, 0, 0]);
   });
-  zabuton(g, 0x2f3646, 0, 0.85);
-  zabuton(g, 0x2f3646, 0, -0.85);
-  zabuton(g, 0x6e3b32, 1.05, 0, Math.PI / 2);
+  zabuton(g, 0xc9a882, 0, 0.85);
+  zabuton(g, 0xc9a882, 0, -0.85);
+  zabuton(g, 0x7a3a2e, 1.05, 0, Math.PI / 2);
 }
 function bDesk(g) {
   box(g, lacqM, [1.4, 0.04, 0.42], [0, 0.33, 0], null, 0.012);
@@ -769,7 +798,7 @@ function bDesk(g) {
   cyl(g, mat(0x8a6a4a, 0.6), 0.006, 0.2, [0.44, 0.36, -0.12], [0, 0, Math.PI / 2]);
   mesh(g, new THREE.ConeGeometry(0.008, 0.04, 10), blackM, [0.33, 0.36, -0.12], [0, 0, Math.PI / 2]);
   box(g, mat(0x3a3530, 0.4), [0.1, 0.02, 0.03], [0.08, 0.362, 0.16], null, 0.004);
-  zabuton(g, 0x2f3646, 0, 0.62);
+  zabuton(g, 0xc9a882, 0, 0.62);
 }
 function bFuton(g) {
   box(g, mat(0xf4f0e8, 0.95), [0.98, 0.1, 1.95], [0, 0.05, 0], null, 0.05);
@@ -785,8 +814,8 @@ function bShelf(g) {
   box(g, darkM, [1.4, 0.86, 0.02], [0, 0.44, -0.21], null, 0.004);
   box(g, darkM, [1.4, 0.025, 0.42], [0, 0.45, 0], null, 0.006);
   for (const y of [0.24, 0.67]) {
-    box(g, lacqM, [0.68, 0.4, 0.02], [-0.35, y, 0.21], null, 0.006);
-    mesh(g, new THREE.CircleGeometry(0.018, 14), blackM, [-0.08, y, 0.222]);
+    box(g, lightM, [0.68, 0.4, 0.02], [-0.35, y, 0.21], null, 0.006);
+    mesh(g, new THREE.TorusGeometry(0.03, 0.008, 8, 20), mat(0x2a2622, 0.4), [-0.08, y, 0.225]);
   }
   const bc = [0x5a6650, 0xd8c3a0, 0x4b5872, 0x9a5a42, 0xe9e2d2, 0x6a4a3a];
   let n = 0;
@@ -1102,25 +1131,26 @@ function goHome() { controls.target.set(0, 0.8, 0); camera.position.copy(control
 const hr = new Date().getHours();
 let night = saved.night ?? (hr < 6 || hr >= 18), moodK = night ? 1 : 0;
 const moodBtn = $('mood');
-const C0 = { bg: lin(0xe6dccb), sun: new THREE.Color(0xffc68a), paper: lin(0xffe6c2), shaft: new THREE.Color(0xffcf8f) };
+const C0 = { bg: lin(0xe6dccb), sun: new THREE.Color(0xffd8a8), paper: lin(0xfff0d8), shaft: new THREE.Color(0xffd6a0) };
 const C1 = { bg: lin(0x0f0c0a), sun: new THREE.Color(0x7f9bd0), paper: lin(0x8aa0cc), shaft: new THREE.Color(0x9ab4e0) };
 const castLight = (furn.find(f => f.id === 'andon')?.g.children || []).find(o => o.isPointLight);
 function applyMood(k) {
   const L = (a, b) => a + (b - a) * k;
-  hemi.intensity = L(0.22, 0.035);
-  fill.intensity = L(0.2, 0.03);
-  sun.intensity = L(2.5, 0.45);
+  hemi.intensity = L(0.45, 0.05);
+  fill.intensity = L(0.25, 0.03);
+  sun.intensity = L(2.2, 0.45);
   sun.color.copy(C0.sun).lerp(C1.sun, k);
   paperM.emissive.copy(C0.paper).lerp(C1.paper, k);
-  paperM.emissiveIntensity = L(0.75, 0.28);
+  paperM.emissiveIntensity = L(0.95, 0.28);
+  glowM.opacity = L(0.4, 0.1);
   lampPaperM.emissiveIntensity = L(0.3, 1.7);
   for (const l of lampLights) { l.intensity = L(0.12, 2.3); l.distance = L(3.5, 6.5); }
   for (const h of halos) h.material.opacity = L(0.08, 0.85);
-  shaftM.opacity = L(0.14, 0.05);
+  shaftM.opacity = L(0.12, 0.05);
   shaftM.color.copy(C0.shaft).lerp(C1.shaft, k);
-  dustM.opacity = L(0.55, 0.1);
-  renderer.toneMappingExposure = L(0.95, 1.3);
-  for (const m of allStd) m.envMapIntensity = L(0.5, 0.1);
+  dustM.opacity = L(0.45, 0.1);
+  renderer.toneMappingExposure = L(1.0, 1.3);
+  for (const m of allStd) m.envMapIntensity = L(0.7, 0.12);
   if (castLight) { const on = k > 0.5; if (castLight.castShadow !== on) castLight.castShadow = on; }
 }
 function setNight(v) {
