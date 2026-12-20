@@ -173,10 +173,10 @@ def gold():
     # 줄마다 반 칸씩 엇갈리지는 않음 (금박은 격자로 붙임). 장마다 톤 다르게
     rng = np.random.default_rng(50); tone = rng.random((10, 10))
     t = tone[iy % 10, ix % 10]
-    c = mix(lin('#c99a3e'), lin('#e2bd62'), 0.35 + 0.4 * t + 0.08 * fnoise(N, N, 2.4, seed=51))
+    c = mix(lin('#c99a3e'), lin('#e2bd62'), 0.5 + 0.1 * t + 0.06 * fnoise(N, N, 2.4, seed=51))   # 장마다 톤 차이는 아주 살짝만 (진하면 타일처럼 보임)
     fx = (x % cell) / cell; fy = (y % cell) / cell
     seam = np.exp(-(np.minimum(fx, 1 - fx) / 0.012) ** 2) + np.exp(-(np.minimum(fy, 1 - fy) / 0.012) ** 2)
-    c = mix(c, lin('#a77a2a'), np.clip(seam, 0, 1) * 0.6)
+    c = mix(c, lin('#a77a2a'), np.clip(seam, 0, 1) * 0.18)   # 이음 선도 아주 옅게
     wr = band(N, N, 20, 120, seed=52)
     c *= (0.95 + 0.05 * wr)[..., None]
     age = smooth(fnoise(N, N, 3.0, seed=53), 0.8, 2.2)

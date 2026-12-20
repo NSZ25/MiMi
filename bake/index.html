@@ -103,7 +103,7 @@ async function loadGLB(url) {
   const g = await l.loadAsync(url); tick1(); return g;
 }
 
-const META = await loadJSON('room.json?v=1');
+const META = await loadJSON('room.json?v=4');
 const MATS = META.mats;
 // 실사 질감 사진 자리: room.json 의 photo 에 { 재질이름: '파일이름' } 을 적고 tex/photo/ 에 사진을 넣으면 코드 질감 대신 사진을 씀
 for (const [k, f] of Object.entries(META.photo || {})) if (MATS[k]) MATS[k].tex = 'photo/' + f;
@@ -115,7 +115,7 @@ const DETAIL = {
   'wood_floor.jpg': { n: 'wood_floor_n.jpg', r: 'wood_floor_r.jpg', ns: 0.7, relief: 0.6 },
   'wood_light.jpg': { n: 'wood_post_n.jpg', ns: 0.35, relief: 0.3 },
   'plaster.jpg':    { n: 'plaster_n.jpg', ns: 0.9, relief: 0.6 },
-  'gold.jpg':       { n: 'gold_n.jpg', r: 'gold_r.jpg', ns: 0.4, relief: 0.3 },
+  // 금박(gold.jpg)은 결을 넣지 않음: 울퉁불퉁 반짝이가 목욕탕 타일처럼 보였음
   // 피피가 만들어 준 질감 사진
   'photo/tatami.jpg':  { n: 'photo/tatami_n.jpg', r: 'photo/tatami_r.jpg', ns: 0.8, relief: 0.6 },
   'photo/plaster.jpg': { n: 'photo/plaster_n.jpg', ns: 0.8, relief: 0.5 },
@@ -127,8 +127,8 @@ if (META.paperTex && !texNames.includes(META.paperTex)) texNames.push(META.paper
 const DATA_TEX = new Set(Object.values(DETAIL).flatMap(d => [d.n, d.r]).filter(Boolean));
 total = texNames.length + 4;
 const [gltf, lmNear, lmPaper, lmFar, ...albedo] = await Promise.all([
-  loadGLB('room.glb?v=1'), loadTex('lm/lm_near.webp?v=1'), loadTex('lm/lm_paper.webp?v=1'), loadTex('lm/lm_far.webp?v=1'),
-  ...texNames.map(n => loadTex('tex/' + n + '?v=1'))
+  loadGLB('room.glb?v=4'), loadTex('lm/lm_near.webp?v=4'), loadTex('lm/lm_paper.webp?v=4'), loadTex('lm/lm_far.webp?v=4'),
+  ...texNames.map(n => loadTex('tex/' + n + '?v=4'))
 ]);
 const TEX = {};
 texNames.forEach((n, i) => {
@@ -304,10 +304,10 @@ function depthPass(cam, rt) {
   renderer.setClearColor(oc, oa);
   scene.overrideMaterial = null; scene.background = bg; hide.forEach((o, i) => o.visible = vis[i]);
 }
-const SHR = 1024;
+const SHR = 2048;
 const shadowRT = new THREE.WebGLRenderTarget(SHR, SHR, { type: THREE.UnsignedByteType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, generateMipmaps: false });
-const sunCam = new THREE.OrthographicCamera(-5.5, 5.5, 5.5, -5.5, 6, 34);
-sunCam.position.set(0, FL + 1, 0.4).addScaledVector(sunDir, 20); sunCam.lookAt(0, FL + 1, 0.4); sunCam.updateMatrixWorld(); sunCam.updateProjectionMatrix();
+const sunCam = new THREE.OrthographicCamera(-8.5, 8.5, 8.5, -8.5, 8, 44);   // 방 + 툇마루 + 마당까지 덮음
+sunCam.position.set(0, 1.4, 2.6).addScaledVector(sunDir, 26); sunCam.lookAt(0, 1.4, 2.6); sunCam.updateMatrixWorld(); sunCam.updateProjectionMatrix();
 depthPass(sunCam, shadowRT);
 const shadowVP = new THREE.Matrix4().multiplyMatrices(sunCam.projectionMatrix, sunCam.matrixWorldInverse);
 
@@ -318,26 +318,33 @@ const volRT = new THREE.WebGLRenderTarget(2, 2, { type: THREE.UnsignedByteType, 
 const quadGeo = new THREE.PlaneGeometry(2, 2);
 const orthoCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 const VOL = { x0: -2.66, x1: 2.66, y0: FL, y1: KM + 0.55, z0: -2.2, z1: 2.3 };   // 빛줄기가 생기는 공기 (방 안)
+const OUT = { x0: -6.5, x1: 6.5, y0: 0.0, y1: 4.8, z0: 2.3, z1: 7.2 };            // 바깥 공기 (툇마루·마당): 더 옅게, 해가 마당에도 내리쬐는 게 보이게
 const volMat = new THREE.ShaderMaterial({
   depthTest: false, depthWrite: false,
   uniforms: {
     tDepth: { value: sceneDepthRT.texture }, tShadow: { value: shadowRT.texture }, shadowVP: { value: shadowVP },
     uCam: { value: new V3() }, invProj: { value: new THREE.Matrix4() }, camWorld: { value: new THREE.Matrix4() }, camNear: { value: 0.05 }, camFar: { value: 200 },
     bmin: { value: new V3(VOL.x0, VOL.y0, VOL.z0) }, bmax: { value: new V3(VOL.x1, VOL.y1, VOL.z1) },
+    omin: { value: new V3(OUT.x0, OUT.y0, OUT.z0) }, omax: { value: new V3(OUT.x1, OUT.y1, OUT.z1) }, uOut: { value: 0.06 },
     uTime: { value: 0 }, shTexel: { value: 1 / SHR }
   },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
   fragmentShader: `#include <packing>
     varying vec2 vUv;
     uniform sampler2D tDepth; uniform sampler2D tShadow; uniform mat4 shadowVP; uniform mat4 invProj; uniform mat4 camWorld;
-    uniform vec3 uCam; uniform float camNear; uniform float camFar; uniform vec3 bmin; uniform vec3 bmax; uniform float uTime; uniform float shTexel;
+    uniform vec3 uCam; uniform float camNear; uniform float camFar; uniform vec3 bmin; uniform vec3 bmax; uniform vec3 omin; uniform vec3 omax; uniform float uOut; uniform float uTime; uniform float shTexel;
     float ign(vec2 p){ return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
     float sunVis(vec3 p, float r){
       vec4 s = shadowVP * vec4(p, 1.0); vec3 c = s.xyz / s.w * 0.5 + 0.5;
       if (c.x < 0.0 || c.y < 0.0 || c.x > 1.0 || c.y > 1.0) return 0.0;
-      vec2 o = vec2(cos(r * 6.2832), sin(r * 6.2832)) * shTexel * (1.5 + 3.0 * r);   // 가장자리를 부드럽게: 작은 원 안에서 흩뿌려 읽기
+      vec2 o = vec2(cos(r * 6.2832), sin(r * 6.2832)) * shTexel * (2.0 + 4.0 * r);   // 가장자리를 부드럽게: 작은 원 안에서 흩뿌려 읽기
       float d = unpackRGBAToDepth(texture2D(tShadow, c.xy + o));
       return step(c.z - 0.0006, d);
+    }
+    vec2 box(vec3 ro, vec3 rd, vec3 mn, vec3 mx){
+      vec3 inv = 1.0 / rd; vec3 t0 = (mn - ro) * inv, t1 = (mx - ro) * inv;
+      vec3 tmn = min(t0, t1), tmx = max(t0, t1);
+      return vec2(max(max(max(tmn.x, tmn.y), tmn.z), 0.0), min(min(tmx.x, tmx.y), tmx.z));
     }
     void main(){
       vec4 ndc = vec4(vUv * 2.0 - 1.0, 1.0, 1.0);
@@ -345,19 +352,31 @@ const volMat = new THREE.ShaderMaterial({
       vec3 ro = uCam, rd = normalize((camWorld * vec4(dirV, 0.0)).xyz);
       float z = unpackRGBAToDepth(texture2D(tDepth, vUv));
       float tScene = z >= 0.9999 ? 1e4 : (-perspectiveDepthToViewZ(z, camNear, camFar)) / max(1e-4, -dirV.z);
-      vec3 inv = 1.0 / rd; vec3 t0 = (bmin - ro) * inv, t1 = (bmax - ro) * inv;
-      vec3 tmn = min(t0, t1), tmx = max(t0, t1);
-      float a = max(max(max(tmn.x, tmn.y), tmn.z), 0.0), b = min(min(min(tmx.x, tmx.y), tmx.z), tScene);
-      if (b <= a) { gl_FragColor = vec4(0.0); return; }
-      const int N = 22; float dt = (b - a) / float(N);
       float j = ign(gl_FragCoord.xy + fract(uTime * 7.0) * 61.0);
       float acc = 0.0;
-      for (int i = 0; i < N; i++) {
-        float t = a + (float(i) + j) * dt; vec3 p = ro + rd * t;
-        float v = sunVis(p, fract(j + float(i) * 0.618));
-        float n = 0.8 + 0.2 * sin(p.x * 3.1 + p.y * 1.7 + uTime * 0.4) * sin(p.z * 2.3 - uTime * 0.3);
-        float h = smoothstep(0.0, 0.25, p.y - bmin.y);          // 바닥 가까이는 옅게
-        acc += v * n * h * dt;
+      // 1) 방 안 공기
+      vec2 ab = box(ro, rd, bmin, bmax); float a = ab.x, b = min(ab.y, tScene);
+      if (b > a) {
+        const int N = 22; float dt = (b - a) / float(N);
+        for (int i = 0; i < N; i++) {
+          float t = a + (float(i) + j) * dt; vec3 p = ro + rd * t;
+          float v = sunVis(p, fract(j + float(i) * 0.618));
+          float n = 0.8 + 0.2 * sin(p.x * 3.1 + p.y * 1.7 + uTime * 0.4) * sin(p.z * 2.3 - uTime * 0.3);
+          float h = smoothstep(0.0, 0.25, p.y - bmin.y);          // 바닥 가까이는 옅게
+          acc += v * n * h * dt;
+        }
+      }
+      // 2) 바깥 공기 (툇마루·마당): 옅게, 가장자리는 스르르 사라지게
+      vec2 cd = box(ro, rd, omin, omax); float c = cd.x, d = min(cd.y, tScene);
+      if (d > c) {
+        const int M = 14; float dt = (d - c) / float(M);
+        for (int i = 0; i < M; i++) {
+          float t = c + (float(i) + j) * dt; vec3 p = ro + rd * t;
+          float v = sunVis(p, fract(j + float(i) * 0.382));
+          float h = smoothstep(0.0, 0.5, p.y) * (1.0 - smoothstep(2.2, 4.8, p.y));
+          float e = smoothstep(0.0, 1.5, min(p.x - omin.x, omax.x - p.x)) * smoothstep(0.0, 1.2, omax.z - p.z);
+          acc += v * h * e * uOut * dt;
+        }
       }
       gl_FragColor = vec4(vec3(clamp(acc * 0.6, 0.0, 1.0)), 1.0);
     }`
@@ -392,9 +411,9 @@ function renderFX() {
 }
 
 // ---- 마당: 눈부시지 않게 은은히 빛나는 공기 (먼 곳일수록 따뜻하게 뿌옇게) ----
-scene.fog = new THREE.FogExp2(new THREE.Color().setRGB(1.55, 1.3, 1.02), 0.055);
+scene.fog = new THREE.FogExp2(new THREE.Color().setRGB(1.3, 1.15, 0.95), 0.02);
 for (const k in matCache) matCache[k].fog = k.startsWith('Far:');
-for (const k in matCache) if (k.startsWith('Far:')) matCache[k].lightMapIntensity = Math.PI * 1.18;
+for (const k in matCache) if (k.startsWith('Far:')) matCache[k].lightMapIntensity = Math.PI * 1.1;   // 4판: 마당 빛 그림은 햇빛 1.5배, 그늘 0.85배로 다시 섞어 구움
 
 
 // ---------------------------------------------------------------
@@ -482,7 +501,7 @@ function brightFrac() {
 }
 function adapt(dt) {
   if (dt <= 0) return;
-  const target = EXPOSURE * (1.1 - 0.32 * brightFrac());
+  const target = EXPOSURE * (1.06 - 0.16 * brightFrac());
   const k = 1 - Math.exp(-dt / (target < expo ? 0.45 : 1.1));   // 밝은 쪽으로는 빨리, 어두운 쪽은 천천히 적응
   expo += (target - expo) * k; renderer.toneMappingExposure = expo;
 }

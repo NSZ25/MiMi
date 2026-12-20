@@ -7,7 +7,7 @@ from PIL import Image
 WORK, OUT = sys.argv[1], sys.argv[2]
 LO, HI = -9.0, 5.0          # 2^-9 .. 2^5 범위 (14단계)
 meta = {'lo': LO, 'hi': HI, 'maps': {}}
-for name, q in [('Near', 92), ('Paper', 92), ('Far', 88)]:
+for name, dith in [('Near', 0.0), ('Paper', 1.0), ('Far', 1.0)]:   # 4판: 손실 압축은 네모 블록(최대 30% 밝기 오차)을 만들어서 무손실로 바꿈
     img = bpy.data.images.load(os.path.join(WORK, f'lm_{name}.exr'))
     w, h = img.size
     a = np.array(img.pixels[:], dtype=np.float32).reshape(h, w, 4)[::-1, :, :3]
@@ -18,9 +18,9 @@ for name, q in [('Near', 92), ('Paper', 92), ('Far', 88)]:
     e = (np.log2(np.maximum(a, 2 ** LO)) - LO) / (HI - LO)
     e = np.clip(e, 0, 1)
     rng = np.random.default_rng(1)
-    e8 = np.clip(e * 255 + rng.random(e.shape) - 0.5 + 0.5, 0, 255).astype(np.uint8)   # 아주 약한 디더링
+    e8 = np.clip(e * 255 + (rng.random(e.shape) - 0.5) * dith + 0.5, 0, 255).astype(np.uint8)   # 아주 약한 디더링
     fn = f'lm_{name.lower()}.webp'
-    Image.fromarray(e8).save(os.path.join(OUT, fn), quality=q, method=6)
+    Image.fromarray(e8).save(os.path.join(OUT, fn), lossless=True, quality=100, method=6)
     meta['maps'][name] = fn
     print(fn, os.path.getsize(os.path.join(OUT, fn)) // 1024, 'KB')
     # 사람이 볼 미리보기

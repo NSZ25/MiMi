@@ -36,4 +36,4 @@ if __name__ == '__main__':
     h = normal('wood_ceil_n.jpg', 'wood_ceil.jpg', 0.5, hp=10)
     h = normal('wood_floor_n.jpg', 'wood_floor.jpg', 0.55, hp=10); rough('wood_floor_r.jpg', h, 0.28, 0.14)   # 툇마루: 닳아서 반들반들
     h = normal('plaster_n.jpg', 'plaster.jpg', 0.8, hp=5, smooth=0.6, k=2)
-    h = normal('gold_n.jpg', 'gold.jpg', 0.35, hp=12, k=2); rough('gold_r.jpg', h, 0.32, 0.12, k=2)
+    pass   # 금박은 결 없음 (4판: 타일처럼 보여서 뺌)

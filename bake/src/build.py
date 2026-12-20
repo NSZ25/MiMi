@@ -34,7 +34,7 @@ MATS = {
   'kumiko':    dict(tex='wood_light.jpg', tile=(0.2, 0.8), rough=0.55, grain=True),
   'plaster':   dict(tex='plaster.jpg', tile=(1.2, 1.2), rough=0.95),
   'plasterOut':dict(tex='plaster.jpg', tile=(1.6, 1.6), rough=0.95, tint=(1.18, 1.18, 1.12)),
-  'gold':      dict(tex='gold.jpg', tile=(1.09, 1.09), rough=0.35, metal=0.55),
+  'gold':      dict(tex='gold.jpg', tile=(1.09, 1.09), rough=0.55, metal=0.4),
   'lacq':      dict(color=(0.018, 0.008, 0.005), rough=0.18),
   'black':     dict(color=(0.006, 0.005, 0.005), rough=0.25),
   'scroll':    dict(tex='scroll.jpg', tile=(0.46, 0.92), rough=0.9),
@@ -583,10 +583,14 @@ def build_garden():
     lathe(g, 'stone', [(0.3, 0), (0.26, 0.08), (0.08, 0.2), (0.05, 0.26), (0.0, 0.3)], lx, 0.92, lz, seg=6)
     # 담 (쓰이지 벽, 기와 얹음)
     WZ = 10.0
-    box(g, 'plasterOut', -14, 14, 0.0, 2.1, WZ, WZ + 0.4)
-    box(g, 'roof', -14.2, 14.2, 2.1, 2.3, WZ - 0.25, WZ + 0.65)
-    box(g, 'plasterOut', -9.0, -8.6, 0.0, 2.1, -9, WZ)
-    box(g, 'roof', -9.2, -8.4, 2.1, 2.3, -9, WZ)
+    # 4판: 담을 낮추고(2.3m → 1.8m) 담 너머 큰 나무를 멀리 물림. 낮은 오후 해가 마당 앞쪽에 내리쬐게
+    # (전에는 담과 큰 나무 그림자가 마당 전체를 덮어서, 마당은 흐리고 집 안에만 해가 들었음)
+    WH = 1.6
+    box(g, 'plasterOut', -14, 14, 0.0, WH, WZ, WZ + 0.4)
+    box(g, 'roof', -14.2, 14.2, WH, WH + 0.2, WZ - 0.25, WZ + 0.65)
+    box(g, 'plasterOut', -9.0, -8.6, 0.0, WH, -9, WZ)
+    box(g, 'roof', -9.2, -8.4, WH, WH + 0.2, -9, WZ)
+    box(g, 'moss', -24, 24, -0.1, 0.0, 13, 24, skip=('-y',))   # 담 너머 땅 (담이 낮아져서 보임)
     # 나무: 단풍, 소나무, 관목, 담 너머 큰 나무
     def tree(x, z, h, crowns, m='leaves', seed=0):
         tube(g, 'bark', [(x, 0, z), (x + 0.1, h * 0.35, z - 0.05), (x - 0.05, h * 0.7, z + 0.08), (x + 0.05, h, z)], 0.13 * h / 4, 0.05, seg=8)
@@ -597,7 +601,7 @@ def build_garden():
     for i, (sx, sz, r) in enumerate([(-0.9, 4.4, 0.45), (1.3, 5.0, 0.5), (-3.0, 6.2, 0.6), (4.6, 5.4, 0.55), (0.3, 8.6, 0.6)]):
         lump(g, 'leaves', sx, r * 0.45, sz, r, r * 0.7, r, sub=2, amp=0.2, seed=80 + i, flat_bottom=-0.6)
     for i, x in enumerate(range(-13, 14, 3)):
-        lump(g, 'leaves', x + 0.7 * math.sin(i), 3.2 + 0.6 * math.cos(i * 1.7), 11.8 + 0.6 * math.sin(i * 0.7), 2.0, 1.6, 1.4, sub=3, amp=0.25, seed=100 + i)
+        lump(g, 'leaves', x + 0.7 * math.sin(i), 3.0 + 0.6 * math.cos(i * 1.7), 17.5 + 0.8 * math.sin(i * 0.7), 2.2, 1.6, 1.5, sub=3, amp=0.25, seed=100 + i)
     # 서쪽 (창 밖)
     for i, z in enumerate([-6.0, -2.5, 1.0, 4.5]):
         lump(g, 'leaves', -11.5, 3.0, z, 2.2, 1.8, 1.8, sub=3, amp=0.25, seed=120 + i)
