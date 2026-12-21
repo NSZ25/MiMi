@@ -103,7 +103,7 @@ async function loadGLB(url) {
   const g = await l.loadAsync(url); tick1(); return g;
 }
 
-const META = await loadJSON('room.json?v=4');
+const META = await loadJSON('room.json?v=5');
 const MATS = META.mats;
 // 실사 질감 사진 자리: room.json 의 photo 에 { 재질이름: '파일이름' } 을 적고 tex/photo/ 에 사진을 넣으면 코드 질감 대신 사진을 씀
 for (const [k, f] of Object.entries(META.photo || {})) if (MATS[k]) MATS[k].tex = 'photo/' + f;
@@ -121,20 +121,45 @@ const DETAIL = {
   'photo/plaster.jpg': { n: 'photo/plaster_n.jpg', ns: 0.8, relief: 0.5 },
   'photo/floor.jpg':   { n: 'photo/floor_n.jpg', r: 'photo/floor_r.jpg', ns: 0.6, relief: 0.45 }
 };
-const texNames = [...new Set(Object.values(MATS).map(m => m.tex).filter(Boolean))];
+// 5판: 피피가 GPT 로 만들어 준 질감 14장 (재질마다 색·노멀·거칠기, 실제 크기(m) 로 깔기). 5판 질감이 있는 재질은 옛 질감을 받지 않음
+const T5 = META.tex5 || {};
+if (META.paperTex5) T5.__paper = META.paperTex5;
+const texNames = [...new Set(Object.entries(MATS).filter(([k]) => !T5[k]).map(([, m]) => m.tex).filter(Boolean))];
 for (const t of [...texNames]) { const d = DETAIL[t]; if (d) { if (d.n && !texNames.includes(d.n)) texNames.push(d.n); if (d.r && !texNames.includes(d.r)) texNames.push(d.r); } }
-if (META.paperTex && !texNames.includes(META.paperTex)) texNames.push(META.paperTex);   // 창호지 사진 (직접 짠 굽기 판에서만: 빛 그림이 종이색을 뺀 값)
-const DATA_TEX = new Set(Object.values(DETAIL).flatMap(d => [d.n, d.r]).filter(Boolean));
+if (META.paperTex && !T5.__paper && !texNames.includes(META.paperTex)) texNames.push(META.paperTex);   // 창호지 사진 (직접 짠 굽기 판에서만: 빛 그림이 종이색을 뺀 값)
+for (const d of Object.values(T5)) for (const k of ['tex', 'n', 'r']) if (d[k] && !texNames.includes(d[k])) texNames.push(d[k]);
+for (const d of Object.values(T5)) if (d.heri && !texNames.includes(d.heri.tex)) texNames.push(d.heri.tex);
+const DATA_TEX = new Set([...Object.values(DETAIL), ...Object.values(T5)].flatMap(d => [d.n, d.r]).filter(Boolean));   // 노멀·거칠기는 색 공간 변환 없이
 total = texNames.length + 4;
 const [gltf, lmNear, lmPaper, lmFar, ...albedo] = await Promise.all([
-  loadGLB('room.glb?v=4'), loadTex('lm/lm_near.webp?v=4'), loadTex('lm/lm_paper.webp?v=4'), loadTex('lm/lm_far.webp?v=4'),
-  ...texNames.map(n => loadTex('tex/' + n + '?v=4'))
+  loadGLB('room.glb?v=5'), loadTex('lm/lm_near.webp?v=5'), loadTex('lm/lm_paper.webp?v=5'), loadTex('lm/lm_far.webp?v=5'),
+  ...texNames.map(n => loadTex('tex/' + n + '?v=5'))
 ]);
 const TEX = {};
 texNames.forEach((n, i) => {
   const t = albedo[i]; t.colorSpace = DATA_TEX.has(n) ? THREE.NoColorSpace : THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.flipY = false; t.anisotropy = ANISO; t.needsUpdate = true; TEX[n] = t;
 });
+// 같은 그림을 재질마다 다른 크기로 깔 수 있게 복제 (그림은 한 번만 올라감)
+function tex5(name, rep) { const t = TEX[name].clone(); t.repeat.set(rep[0], rep[1]); t.needsUpdate = true; return t; }
+function rep5(d) { return d.repeat || [1 / d.size[0], 1 / d.size[1]]; }
+// uv 를 '미터' 단위로 바꿈: 상자 면마다 질감 한 장이 덮던 크기가 달라서 (기둥은 세로 3.6m, 들보는 0.45m 처럼 섞여 있었음) 면마다 실제 길이로 맞춤
+function uvToMeters(geo) {
+  const g = geo.index ? geo.toNonIndexed() : geo;
+  const P = g.attributes.position, U = g.attributes.uv;
+  const a = new V3(), b = new V3(), c = new V3(), e1 = new V3(), e2 = new V3(), Tt = new V3(), Bb = new V3();
+  for (let i = 0; i < P.count; i += 3) {
+    a.fromBufferAttribute(P, i); b.fromBufferAttribute(P, i + 1); c.fromBufferAttribute(P, i + 2);
+    e1.subVectors(b, a); e2.subVectors(c, a);
+    const du1 = U.getX(i + 1) - U.getX(i), dv1 = U.getY(i + 1) - U.getY(i), du2 = U.getX(i + 2) - U.getX(i), dv2 = U.getY(i + 2) - U.getY(i);
+    const det = du1 * dv2 - du2 * dv1; if (Math.abs(det) < 1e-10) continue;
+    Tt.copy(e1).multiplyScalar(dv2).addScaledVector(e2, -dv1).divideScalar(det);
+    Bb.copy(e2).multiplyScalar(du1).addScaledVector(e1, -du2).divideScalar(det);
+    const su = Tt.length(), sv = Bb.length();
+    for (let k = 0; k < 3; k++) U.setXY(i + k, U.getX(i + k) * su, U.getY(i + k) * sv);
+  }
+  U.needsUpdate = true; return g;
+}
 for (const t of [lmNear, lmPaper, lmFar]) {
   t.colorSpace = THREE.NoColorSpace; t.flipY = false; t.channel = 1; t.generateMipmaps = true;
   t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.needsUpdate = true;
@@ -179,9 +204,21 @@ function patchStd(m, relief = 0) {
       sh.vertexShader = 'varying vec3 vBkWorld;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\nvBkWorld = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;');
       sh.fragmentShader = sh.fragmentShader.replace('#include <envmap_physical_pars_fragment>', envChunk);
     }
+    const hr = m.userData.heri;
+    if (hr) {   // 다다미 한 장의 긴 쪽 양옆에 테두리 천(헤리)을 그림: 다다미 윗면 uv 는 한 장 전체가 0..1
+      sh.uniforms.tHeri = { value: hr.map }; sh.uniforms.uTatRep = { value: hr.tatRep }; sh.uniforms.uHeriScale = { value: hr.scale }; sh.uniforms.uHeriW = { value: hr.w };
+      pre += 'uniform sampler2D tHeri;\nuniform vec2 uTatRep;\nuniform vec2 uHeriScale;\nuniform float uHeriW;\n';
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <map_fragment>', `#include <map_fragment>
+          vec2 bkT = vMapUv / uTatRep;
+          float bkH = ( bkT.x > -0.01 && bkT.x < 1.01 && bkT.y > -0.01 && bkT.y < 1.01 ) ? 1.0 - step( uHeriW, min( bkT.x, 1.0 - bkT.x ) ) : 0.0;
+          if ( bkH > 0.5 ) diffuseColor.rgb = texture2D( tHeri, bkT * uHeriScale ).rgb;`)
+        .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n if ( bkH > 0.5 ) roughnessFactor = 0.8;')
+        .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n if ( bkH > 0.5 ) normal = nonPerturbedNormal;');
+    }
     sh.fragmentShader = pre + sh.fragmentShader.replace('#include <lights_fragment_maps>', lmChunk);
   };
-  m.customProgramCacheKey = () => 'bk-std' + (m.userData.box ? m.userData.box.id : '');
+  m.customProgramCacheKey = () => 'bk-std' + (m.userData.box ? m.userData.box.id : '') + (m.userData.heri ? 'h' : '');
 }
 function patchBasic(m) {
   m.onBeforeCompile = sh => { sh.fragmentShader = sh.fragmentShader.replace('vec4 lightMapTexel = texture2D( lightMap, vLightMapUv );', decode); };
@@ -191,8 +228,20 @@ const stdMats = [];
 function makeMat(name, lm) {
   const d = MATS[name] || { color: [0.5, 0.5, 0.5], rough: 0.7 };
   if (d.paper) {   // 창호지: 보이는 빛을 통째로 구워 둠
-    const m = new THREE.MeshBasicMaterial({ color: 0xffffff, map: META.paperTex ? TEX[META.paperTex] : null, lightMap: lm, lightMapIntensity: Math.PI, side: THREE.FrontSide });
+    const pt = T5.__paper ? tex5(T5.__paper.tex, T5.__paper.repeat) : (META.paperTex ? TEX[META.paperTex] : null);
+    const m = new THREE.MeshBasicMaterial({ color: 0xffffff, map: pt, lightMap: lm, lightMapIntensity: Math.PI, side: THREE.FrontSide });
     patchBasic(m); return m;
+  }
+  const f = T5[name];
+  if (f) {   // 5판 질감
+    const r = rep5(f);
+    const m = new THREE.MeshStandardMaterial({ map: tex5(f.tex, r), roughness: f.r ? 1.0 : (f.rough ?? d.rough), metalness: f.metal ?? (d.metal || 0),
+      lightMap: lm, lightMapIntensity: Math.PI, envMapIntensity: 1.0 });
+    if (f.tint) m.color.setRGB(...f.tint);
+    if (f.n) { m.normalMap = tex5(f.n, r); m.normalScale.set(f.ns ?? 0.6, f.ns ?? 0.6); }
+    if (f.r) m.roughnessMap = tex5(f.r, r);
+    if (f.heri) m.userData.heri = { map: TEX[f.heri.tex], tatRep: new THREE.Vector2(...r), scale: new THREE.Vector2(f.heri.mat[0] / f.heri.size[0], f.heri.mat[1] / f.heri.size[1]), w: f.heri.w / f.heri.mat[0] };
+    patchStd(m, f.relief ?? 0); stdMats.push(m); return m;
   }
   const m = new THREE.MeshStandardMaterial({
     map: d.tex ? TEX[d.tex] : null, roughness: d.rough, metalness: d.metal || 0,
@@ -216,11 +265,28 @@ gltf.scene.traverse(o => {
   const lm = lmFor[grp] || lmNear;
   const name = o.material && o.material.name;
   const key = grp + ':' + name;
+  o.userData.mat = name;
+  if (T5[name] && T5[name].uv === 'm') o.geometry = uvToMeters(o.geometry);
   o.material = matCache[key] || (matCache[key] = makeMat(name, lm));
   o.matrixAutoUpdate = false; o.updateMatrix();
 });
 scene.add(gltf.scene);
 gltf.scene.updateMatrixWorld(true);
+// 족자 앞을 세로로 가로지르던 검은 막대(아래 축을 세로로 잘못 세웠던 것)를 뺌: 족자 바로 앞, 족자 가운데 줄에 있는 검은 삼각형만
+{
+  let sc = null, bl = null; gltf.scene.traverse(o => { if (o.isMesh && o.userData.mat === 'scroll') sc = o; if (o.isMesh && o.userData.mat === 'black') bl = o; });
+  if (sc && bl) {
+    const bb = new THREE.Box3().setFromObject(sc), cx = (bb.min.x + bb.max.x) / 2, zf = bb.max.z;
+    const g = bl.geometry.index ? bl.geometry.toNonIndexed() : bl.geometry, P = g.attributes.position, keep = [];
+    const v = new V3();
+    for (let i = 0; i < P.count; i += 3) {
+      v.set(0, 0, 0); for (let k = 0; k < 3; k++) v.add(new V3().fromBufferAttribute(P, i + k)); v.multiplyScalar(1 / 3).applyMatrix4(bl.matrixWorld);
+      const rod = Math.abs(v.x - cx) < 0.03 && v.z > zf - 0.005 && v.z < zf + 0.06 && v.y > bb.min.y - 0.4 && v.y < bb.max.y + 0.1;
+      if (!rod) keep.push(i, i + 1, i + 2);
+    }
+    if (keep.length < P.count) { g.setIndex(keep); bl.geometry = g; }
+  }
+}
 
 // 다락 덮개: 블렌더에서는 지붕 덩어리가 막아 주던 천장 위 빈 곳을 어둡게 막음
 {
@@ -420,6 +486,7 @@ for (const k in matCache) if (k.startsWith('Far:')) matCache[k].lightMapIntensit
 // 조작: 왼쪽 손가락 = 걷기, 오른쪽 손가락 = 둘러보기 (1인칭 시험판과 같음)
 // ---------------------------------------------------------------
 const P = { x: 1.65, z: -0.95, yaw: 2.42, pitch: -0.06, bob: 0, vx: 0, vz: 0 };
+{ const q = /[?&]pose=([-\d.,]+)/.exec(location.search); if (q) { const [x, z, yaw, pitch] = q[1].split(',').map(Number); Object.assign(P, { x, z, yaw, pitch }); } }
 const input = { mx: 0, mz: 0 }, keys = {};
 const joy = $('joy'), knob = joy.firstElementChild;
 let moveId = null, lookId = null, mOrigin = null, lLast = null, moved = false;
