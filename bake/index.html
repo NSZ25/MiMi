@@ -44,6 +44,11 @@ setTimeout(function () { if (!window.__bkStarted) { var m = document.getElementB
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 
 const $ = id => document.getElementById(id);
 const msg = $('msg');
@@ -69,11 +74,14 @@ const FL = 0.45, KM = FL + 1.8, CEIL = FL + 2.6, EYE = 0.95;
 const renderer = H
   ? new THREE.WebGLRenderer({ canvas: H.canvas, context: H.gl, antialias: false })
   : new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-const DPR = Math.min(devicePixelRatio || 1, touchy ? 1.8 : 2);
+const Q = new URLSearchParams(location.search);
+const DPR = Math.min(devicePixelRatio || 1, 3);   // 6판: 해상도 제한 풀기 (기기 원래 해상도)
 renderer.setPixelRatio(DPR);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
-renderer.toneMapping = THREE.AgXToneMapping;
-const EXPOSURE = 2.1;
+renderer.toneMapping = Q.get('tm') === 'aces' ? THREE.ACESFilmicToneMapping : THREE.AgXToneMapping;
+const EXPOSURE = +(Q.get('ex') || 2.2);
+// 6판: 해는 그림자 지도로 실시간 (창살·처마 그림자가 칼같이), 구운 빛은 하늘빛 + 튕긴 빛만
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap; renderer.shadowMap.autoUpdate = false;
 renderer.toneMappingExposure = EXPOSURE;
 if (!H) $('stage').prepend(renderer.domElement);
 const ANISO = Math.min(8, renderer.capabilities.getMaxAnisotropy());
@@ -82,8 +90,6 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(60, 1, 0.05, 200);
 camera.rotation.order = 'YXZ';
 
-// 빛 번짐(블룸) 후처리는 아이폰에서 질감이 네모 블록처럼 깨지는 원인으로 보여서 뺐음 (1인칭 시험판에서도 같은 일이 있었음)
-const composer = null;
 
 // ---------------------------------------------------------------
 // 불러오기
@@ -103,7 +109,7 @@ async function loadGLB(url) {
   const g = await l.loadAsync(url); tick1(); return g;
 }
 
-const META = await loadJSON('room.json?v=5');
+const META = await loadJSON('room.json?v=6');
 const MATS = META.mats;
 // 실사 질감 사진 자리: room.json 의 photo 에 { 재질이름: '파일이름' } 을 적고 tex/photo/ 에 사진을 넣으면 코드 질감 대신 사진을 씀
 for (const [k, f] of Object.entries(META.photo || {})) if (MATS[k]) MATS[k].tex = 'photo/' + f;
@@ -131,10 +137,15 @@ for (const d of Object.values(T5)) for (const k of ['tex', 'n', 'r']) if (d[k] &
 for (const d of Object.values(T5)) if (d.heri && !texNames.includes(d.heri.tex)) texNames.push(d.heri.tex);
 const DATA_TEX = new Set([...Object.values(DETAIL), ...Object.values(T5)].flatMap(d => [d.n, d.r]).filter(Boolean));   // 노멀·거칠기는 색 공간 변환 없이
 total = texNames.length + 4;
-const [gltf, lmNear, lmPaper, lmFar, ...albedo] = await Promise.all([
-  loadGLB('room.glb?v=5'), loadTex('lm/lm_near.webp?v=5'), loadTex('lm/lm_paper.webp?v=5'), loadTex('lm/lm_far.webp?v=5'),
-  ...texNames.map(n => loadTex('tex/' + n + '?v=5'))
+const V6 = '?v=6';
+const LMF = ['near', 'paper', 'far'].flatMap(g => ['lm6/lm_' + g + '_a.webp', 'lm6/lm_' + g + '_b.webp']);
+total += LMF.length - 3;
+const [gltf, ...rest] = await Promise.all([
+  loadGLB('room.glb' + V6), ...LMF.map(f => loadTex(f + V6)),
+  ...texNames.map(n => loadTex('tex/' + n + V6))
 ]);
+const [lmNear, lmNearB, lmPaper, lmPaperB, lmFar, lmFarB] = rest.slice(0, 6), albedo = rest.slice(6);
+const LMB = new Map([[lmNear, lmNearB], [lmPaper, lmPaperB], [lmFar, lmFarB]]);   // 굵은 값 → 잔값
 const TEX = {};
 texNames.forEach((n, i) => {
   const t = albedo[i]; t.colorSpace = DATA_TEX.has(n) ? THREE.NoColorSpace : THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping;
@@ -160,7 +171,7 @@ function uvToMeters(geo) {
   }
   U.needsUpdate = true; return g;
 }
-for (const t of [lmNear, lmPaper, lmFar]) {
+for (const t of [lmNear, lmPaper, lmFar, lmNearB, lmPaperB, lmFarB]) {
   t.colorSpace = THREE.NoColorSpace; t.flipY = false; t.channel = 1; t.generateMipmaps = true;
   t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.needsUpdate = true;
 }
@@ -168,9 +179,9 @@ for (const t of [lmNear, lmPaper, lmFar]) {
 // ---------------------------------------------------------------
 // 재질: 색은 실사풍 질감, 빛은 구운 라이트맵(로그로 저장된 밝기)
 // ---------------------------------------------------------------
-const LO = META.lo, HI = META.hi;
+const LO = META.lm6.lo, HI = META.lm6.hi;
 const decode = `vec4 lightMapTexel = texture2D( lightMap, vLightMapUv );
-  lightMapTexel.rgb = exp2( lightMapTexel.rgb * ${(HI - LO).toFixed(3)} + ${LO.toFixed(3)} );`;
+  lightMapTexel.rgb = exp2( ( lightMapTexel.rgb + texture2D( lmFine, vLightMapUv ).rgb * ( 1.0 / 255.0 ) ) * ${(HI - LO).toFixed(3)} + ${LO.toFixed(3)} );`;
 const decodeRelief = decode + `
   #ifdef USE_NORMALMAP
   { vec3 Dv = normalize( mat3( viewMatrix ) * uRelDir );
@@ -195,9 +206,9 @@ const envChunk = (() => {
 })();
 function patchStd(m, relief = 0) {
   m.onBeforeCompile = sh => {
-    sh.uniforms.uRelief = { value: relief }; sh.uniforms.uRelDir = { value: REL_DIR };
+    sh.uniforms.uRelief = { value: relief }; sh.uniforms.uRelDir = { value: REL_DIR }; sh.uniforms.lmFine = { value: LMB.get(m.lightMap) };
     const b = m.userData.box;
-    let pre = 'uniform float uRelief;\nuniform vec3 uRelDir;\n';
+    let pre = 'uniform float uRelief;\nuniform vec3 uRelDir;\nuniform sampler2D lmFine;\n';
     if (b) {
       sh.uniforms.uBoxMin = { value: b.min }; sh.uniforms.uBoxMax = { value: b.max }; sh.uniforms.uProbePos = { value: b.pos };
       pre += '#define BK_BOX\nuniform vec3 uBoxMin;\nuniform vec3 uBoxMax;\nuniform vec3 uProbePos;\nvarying vec3 vBkWorld;\n';
@@ -221,7 +232,7 @@ function patchStd(m, relief = 0) {
   m.customProgramCacheKey = () => 'bk-std' + (m.userData.box ? m.userData.box.id : '') + (m.userData.heri ? 'h' : '');
 }
 function patchBasic(m) {
-  m.onBeforeCompile = sh => { sh.fragmentShader = sh.fragmentShader.replace('vec4 lightMapTexel = texture2D( lightMap, vLightMapUv );', decode); };
+  m.onBeforeCompile = sh => { sh.uniforms.lmFine = { value: LMB.get(m.lightMap) }; sh.fragmentShader = 'uniform sampler2D lmFine;\n' + sh.fragmentShader.replace('vec4 lightMapTexel = texture2D( lightMap, vLightMapUv );', decode); };
   m.customProgramCacheKey = () => 'bk-basic';
 }
 const stdMats = [];
@@ -235,7 +246,7 @@ function makeMat(name, lm) {
   const f = T5[name];
   if (f) {   // 5판 질감
     const r = rep5(f);
-    const m = new THREE.MeshStandardMaterial({ map: tex5(f.tex, r), roughness: f.r ? 1.0 : (f.rough ?? d.rough), metalness: f.metal ?? (d.metal || 0),
+    const m = new THREE.MeshStandardMaterial({ map: tex5(f.tex, r), roughness: f.r ? (f.rmul ?? 1.0) : (f.rough ?? d.rough), metalness: f.metal ?? (d.metal || 0),
       lightMap: lm, lightMapIntensity: Math.PI, envMapIntensity: 1.0 });
     if (f.tint) m.color.setRGB(...f.tint);
     if (f.n) { m.normalMap = tex5(f.n, r); m.normalScale.set(f.ns ?? 0.6, f.ns ?? 0.6); }
@@ -288,6 +299,41 @@ gltf.scene.updateMatrixWorld(true);
   }
 }
 
+// ---------------------------------------------------------------
+// 6판: 해 (실시간 직접광 + 그림자 지도). 굽기 프로그램과 같은 세기·색
+// ---------------------------------------------------------------
+const sunDir = new V3(...META.sun).normalize();
+const SUN_C = new THREE.Color().setRGB(1.0, 0.74, 0.48), SUN_I = 9.0;
+const sun = new THREE.DirectionalLight(SUN_C, SUN_I);
+sun.target.position.set(0, 1.4, 2.6); sun.position.copy(sun.target.position).addScaledVector(sunDir, 26);
+sun.castShadow = true;
+sun.shadow.mapSize.set(4096, 4096);
+Object.assign(sun.shadow.camera, { left: -8.5, right: 8.5, top: 8.5, bottom: -8.5, near: 8, far: 44 });
+sun.shadow.camera.updateProjectionMatrix();
+sun.shadow.bias = -0.0002; sun.shadow.normalBias = 0.004; sun.shadow.radius = 1.6;   // 해 원반 크기만큼 살짝 부드럽게
+scene.add(sun, sun.target);
+gltf.scene.traverse(o => {
+  if (!o.isMesh) return;
+  o.castShadow = true; o.receiveShadow = !o.material.isMeshBasicMaterial;
+  o.material.shadowSide = THREE.DoubleSide;   // 얇은 판(창호지·처마판)도 그림자를 드리우게
+});
+// 빛만 막는 덩어리 (마루 밑, 다락, 지붕 속): 굽기 때와 같은 상자. 눈에는 안 보이고 해 그림자만 드리움
+{
+  const X0 = -2.7, X1 = 2.7, Z0 = -2.25, Z1 = 2.25, D = -3.0;
+  const shellMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, side: THREE.DoubleSide });
+  const add = (x0, x1, y0, y1, z0, z1) => { const g = new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0); g.translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+    const m = new THREE.Mesh(g, shellMat); m.castShadow = true; m.userData.shell = true; scene.add(m); };
+  add(X0 - 0.1, X1 + 0.1, FL - 0.3, FL - 0.05, Z0 - 0.85, Z1 + 0.05);
+  add(X0 - 0.2, X1 + 0.2, CEIL + 0.015, CEIL + 0.06, Z0 - 0.9, Z1 + 0.1);
+  add(X0 - 0.7, X1 + 0.7, CEIL + 0.06, CEIL + 1.2, Z0 - 1.0, Z1 + 0.05);
+  add(X0 - 0.7, X0 - 0.25, FL - 0.3, CEIL + 0.3, Z0 - 1.0, Z0 - 0.3);
+  add(X0 - 0.1, 1.0, CEIL + 0.01, CEIL + 0.04, D - 0.1, Z0);
+  // 처마 위 지붕판 (기울어진 판)
+  const EAVE_Z = Z1 + 2.5, EAVE_Y = 2.78, yw = CEIL + 0.25, sl = z => yw + (EAVE_Y - yw) * (z - Z1) / (EAVE_Z - Z1) + 0.25;
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute([X0 - 0.7, sl(Z1), Z1, X1 + 0.7, sl(Z1), Z1, X1 + 0.7, sl(EAVE_Z), EAVE_Z, X0 - 0.7, sl(Z1), Z1, X1 + 0.7, sl(EAVE_Z), EAVE_Z, X0 - 0.7, sl(EAVE_Z), EAVE_Z], 3));
+  g.computeVertexNormals(); const m = new THREE.Mesh(g, shellMat); m.castShadow = true; scene.add(m);
+}
+
 // 다락 덮개: 블렌더에서는 지붕 덩어리가 막아 주던 천장 위 빈 곳을 어둡게 막음
 {
   const g = new THREE.PlaneGeometry(6.4, 6.0); g.rotateX(Math.PI / 2);
@@ -295,17 +341,24 @@ gltf.scene.updateMatrixWorld(true);
   cap.position.set(0.0, CEIL + 0.02, -0.75); scene.add(cap);
 }
 
-// 하늘 (블렌더에서 구울 때 쓴 하늘과 같은 색)
-{
-  const g = new THREE.SphereGeometry(150, 32, 16);
-  const m = new THREE.ShaderMaterial({
-    side: THREE.BackSide, depthWrite: false,
-    uniforms: { a: { value: new THREE.Color().setRGB(1.0, 0.82, 0.62).multiplyScalar(1.1) }, b: { value: new THREE.Color().setRGB(0.32, 0.52, 0.95).multiplyScalar(1.1) } },
-    vertexShader: 'varying vec3 vD; void main(){ vD = normalize(position); vec4 p = projectionMatrix * modelViewMatrix * vec4(position,1.0); gl_Position = p.xyww; }',
-    fragmentShader: 'uniform vec3 a; uniform vec3 b; varying vec3 vD; void main(){ float t = clamp((vD.y - 0.5) / 0.35, 0.0, 1.0); gl_FragColor = vec4(mix(a, b, t), 1.0);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}'
-  });
-  const sky = new THREE.Mesh(g, m); sky.frustumCulled = false; sky.renderOrder = -1; scene.add(sky);
-}
+// 하늘: 맑은 푸른 하늘 + 해 둘레 금빛 (굽기 프로그램 baker.cpp 의 SKY5 와 같은 식) + 해 원반
+const skyMat = new THREE.ShaderMaterial({
+  side: THREE.BackSide, depthWrite: false,
+  uniforms: { sunD: { value: sunDir }, uDisk: { value: 1.0 } },
+  vertexShader: 'varying vec3 vD; void main(){ vD = normalize(position); vec4 p = projectionMatrix * modelViewMatrix * vec4(position,1.0); gl_Position = p.xyww; }',
+  fragmentShader: `uniform vec3 sunD; uniform float uDisk; varying vec3 vD;
+    void main(){
+      vec3 d = normalize(vD); vec3 hor = vec3(0.80, 0.84, 0.92), zen = vec3(0.20, 0.38, 0.85); vec3 c;
+      if (d.y < 0.0) { c = mix(hor, vec3(0.30, 0.28, 0.25), min(1.0, -d.y * 6.0)) * 0.75; }
+      else { float t = pow(d.y, 0.45); c = mix(hor, zen, t) * 0.75; float s = max(0.0, dot(d, sunD));
+        c += vec3(1.0, 0.70, 0.42) * (0.9 * pow(s, 10.0) + 0.25 * pow(s, 3.0)) * (1.0 - 0.6 * t);
+        c += vec3(1.0, 0.74, 0.48) * 60.0 * uDisk * smoothstep(0.99994, 0.99998, s); }
+      gl_FragColor = vec4(c, 1.0);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }`
+});
+{ const sky = new THREE.Mesh(new THREE.SphereGeometry(150, 48, 24), skyMat); sky.frustumCulled = false; sky.renderOrder = -1; scene.add(sky); }
 
 // 반사: 방 한가운데와 툇마루에서 한 번씩 찍어 둔 주변 모습을 마루·칠·금박에 비춤 (방 모양에 맞춰서)
 function capture(pos) {
@@ -319,7 +372,9 @@ const PROBES = {
   room:   { id: 'r', pos: new V3(0.0, FL + 1.1, 0.6), min: new V3(-2.7, FL, -2.25), max: new V3(2.7, CEIL, 2.25) },
   engawa: { id: 'e', pos: new V3(0.0, FL + 0.9, 2.95), min: new V3(-3.4, 0.0, 2.3), max: new V3(3.4, 2.75, 10.0) }
 };
-const envRoom = capture(PROBES.room.pos), envEng = capture(PROBES.engawa.pos);
+renderer.shadowMap.needsUpdate = true; skyMat.uniforms.uDisk.value = 0;   // 반사에는 해 원반을 빼고 (해 반짝임은 해 빛이 직접 그림)
+const envRoom = capture(PROBES.room.pos); renderer.shadowMap.needsUpdate = true; const envEng = capture(PROBES.engawa.pos);
+skyMat.uniforms.uDisk.value = 1; renderer.shadowMap.needsUpdate = true;
 const ENGAWA_MATS = new Set(['floor', 'eave']);
 for (const [k, m] of Object.entries(matCache)) {
   if (!m.isMeshStandardMaterial) continue;
@@ -333,7 +388,6 @@ for (const [k, m] of Object.entries(matCache)) {
 // ---------------------------------------------------------------
 // 공기 속 빛 기둥과 먼지 (1인칭 시험판과 같은 방식, 구운 햇살 자리에 맞춤)
 // ---------------------------------------------------------------
-const sunDir = new V3(...META.sun).normalize();
 const shafts = [];
 function shaft(pts) {   // 먼지가 떠다닐 자리 계산용 (빛 기둥 모양)
   const P = pts.map(p => new V3(...p));
@@ -391,7 +445,7 @@ const volMat = new THREE.ShaderMaterial({
     tDepth: { value: sceneDepthRT.texture }, tShadow: { value: shadowRT.texture }, shadowVP: { value: shadowVP },
     uCam: { value: new V3() }, invProj: { value: new THREE.Matrix4() }, camWorld: { value: new THREE.Matrix4() }, camNear: { value: 0.05 }, camFar: { value: 200 },
     bmin: { value: new V3(VOL.x0, VOL.y0, VOL.z0) }, bmax: { value: new V3(VOL.x1, VOL.y1, VOL.z1) },
-    omin: { value: new V3(OUT.x0, OUT.y0, OUT.z0) }, omax: { value: new V3(OUT.x1, OUT.y1, OUT.z1) }, uOut: { value: 0.06 },
+    omin: { value: new V3(OUT.x0, OUT.y0, OUT.z0) }, omax: { value: new V3(OUT.x1, OUT.y1, OUT.z1) }, uOut: { value: +(Q.get('vout') || 0.015) },
     uTime: { value: 0 }, shTexel: { value: 1 / SHR }
   },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
@@ -449,24 +503,40 @@ const volMat = new THREE.ShaderMaterial({
 });
 const volQuad = new THREE.Mesh(quadGeo, volMat); volQuad.frustumCulled = false;
 const volScene = new THREE.Scene(); volScene.add(volQuad);
-const compMat = new THREE.ShaderMaterial({
-  transparent: true, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false,
-  uniforms: { tVol: { value: volRT.texture }, texel: { value: new THREE.Vector2() }, uCol: { value: new THREE.Color(1.0, 0.76, 0.5) }, uS: { value: 1.4 } },
-  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
-  fragmentShader: `varying vec2 vUv; uniform sampler2D tVol; uniform vec2 texel; uniform vec3 uCol; uniform float uS;
+// ---- 6판: 빛을 넓은 범위(HDR)로 그린 다음 → 빛 공기 더하기 → 빛 번짐 → 마지막에 톤 맞춤 ----
+const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, samples: 4 }));
+composer.addPass(new RenderPass(scene, camera));
+const volPass = new ShaderPass({
+  uniforms: { tDiffuse: { value: null }, tVol: { value: volRT.texture }, texel: { value: new THREE.Vector2() }, uCol: { value: new THREE.Color().setRGB(1.0, 0.72, 0.45) }, uS: { value: +(Q.get('vol') || 0.06) } },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: `varying vec2 vUv; uniform sampler2D tDiffuse; uniform sampler2D tVol; uniform vec2 texel; uniform vec3 uCol; uniform float uS;
     void main(){
       float v = 0.0;   // 3x3 부드럽게 흐림 (반 크기라서 실제로는 더 넓게 퍼짐)
       for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++) v += texture2D(tVol, vUv + vec2(float(x), float(y)) * texel * 1.5).r * (x == 0 && y == 0 ? 0.25 : (x == 0 || y == 0 ? 0.125 : 0.0625));
-      vec3 c = uCol * v * uS;
-      gl_FragColor = vec4(c / (1.0 + c * 0.6), 1.0);
+      vec4 c = texture2D(tDiffuse, vUv);
+      c.rgb = min(c.rgb, vec3(4.0));   // 햇빛 반짝임 한 점이 빛 번짐을 크게 부풀리지 않게
+      gl_FragColor = c + vec4(uCol * v * uS, 0.0);
     }`
 });
-const compQuad = new THREE.Mesh(quadGeo, compMat); compQuad.frustumCulled = false;
-const compScene = new THREE.Scene(); compScene.add(compQuad);
+volPass.uniforms.tVol.value = volRT.texture;   // ShaderPass 가 uniform 을 복제하면서 그림 연결이 끊겨서 다시 이어 줌
+composer.addPass(volPass);
+const BLOOM = Q.get('bloom') !== '0';   // 주소 끝 ?bloom=0 이면 빛 번짐 끔
+const bloom = new UnrealBloomPass(new THREE.Vector2(2, 2), +(Q.get('bs') || 0.14), 0.45, +(Q.get('bt') || 2.0));
+if (BLOOM) composer.addPass(bloom);
+composer.addPass(new OutputPass());
+// 색 보정 (톤을 맞춘 뒤): AgX 가 밝은 곳 색을 빼는 만큼 채도를 살짝 되살림
+composer.addPass(new ShaderPass({
+  uniforms: { tDiffuse: { value: null }, uSat: { value: +(Q.get('sat') || 1.2) } },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: `varying vec2 vUv; uniform sampler2D tDiffuse; uniform float uSat;
+    void main(){ vec4 c = texture2D(tDiffuse, vUv); float l = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
+      gl_FragColor = vec4(clamp(mix(vec3(l), c.rgb, uSat), 0.0, 1.0), c.a); }`
+}));
 function sizeFX(w, h) {
   half.set(Math.max(2, Math.round(w * DPR * 0.5)), Math.max(2, Math.round(h * DPR * 0.5)));
   sceneDepthRT.setSize(half.x, half.y); volRT.setSize(half.x, half.y);
-  compMat.uniforms.texel.value.set(1 / half.x, 1 / half.y);
+  volPass.uniforms.texel.value.set(1 / half.x, 1 / half.y);
+  composer.setSize(w, h);
 }
 function renderFX() {
   depthPass(camera, sceneDepthRT);
@@ -477,9 +547,9 @@ function renderFX() {
 }
 
 // ---- 마당: 눈부시지 않게 은은히 빛나는 공기 (먼 곳일수록 따뜻하게 뿌옇게) ----
-scene.fog = new THREE.FogExp2(new THREE.Color().setRGB(1.3, 1.15, 0.95), 0.02);
+scene.fog = new THREE.FogExp2(new THREE.Color().setRGB(0.78, 0.80, 0.86), 0.008);
 for (const k in matCache) matCache[k].fog = k.startsWith('Far:');
-for (const k in matCache) if (k.startsWith('Far:')) matCache[k].lightMapIntensity = Math.PI * 1.1;   // 4판: 마당 빛 그림은 햇빛 1.5배, 그늘 0.85배로 다시 섞어 구움
+
 
 
 // ---------------------------------------------------------------
@@ -619,8 +689,7 @@ if (!H) {
 function render() {
   camera.updateMatrixWorld();
   renderFX();
-  renderer.autoClear = true; renderer.render(scene, camera);
-  renderer.autoClear = false; renderer.render(compScene, orthoCam); renderer.autoClear = true;
+  composer.render();
 }
 let last = performance.now(), first = true;
 const showFps = !H && /[?&]fps/.test(location.search); let fN = 0, fT = 0;

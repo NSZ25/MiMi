@@ -68,3 +68,22 @@ npx gltfpack -i <작업폴더>/room.glb -o room.glb -cc -noq -kn -km -kv
 - 족자 앞을 세로로 가로지르던 검은 막대(아래 축을 세로로 세운 것)를 페이지에서 뺌. 구운 빛에 그 그림자가 옅게 남아 있음 → 다음 굽기 때 사라짐
 - 아직 빛 그림은 4판 그대로라, 바뀐 재료 색이 튕긴 빛에는 안 들어가 있음 (다음 판에서 다시 구움)
 - 주소 끝에 `?pose=x,z,방향,위아래` 를 붙이면 그 자리에서 시작 (확인 장면 찍기용)
+
+## 6판: 빛 구조 갈아엎기 (1단계)
+- **해는 실시간**: `DirectionalLight` + 4096 그림자 지도(약 4mm 칸, 가장자리 살짝 부드럽게). 창살·처마·탁자 그림자가 칼같이 나오고, 해가 닿는 곳은 노멀맵·반들거림이 살아남.
+  빛만 막는 덩어리(마루 밑·다락·지붕 속·처마 위 지붕판)는 보이지 않는 상자로 넣어 그림자만 드리움.
+- **구운 빛은 하늘빛 + 튕긴 빛 + 창호지를 거쳐 온 햇빛만** (`SUN_OPEN=0`). 창호지 그룹은 예전처럼 햇빛까지 다 구움.
+- **하늘**: 맑은 푸른 하늘 + 해 둘레 금빛 (`SKY5=1`, 페이지 하늘 셰이더와 같은 식). 그늘은 살짝 차갑고 해 닿는 곳만 금빛. 예전 하늘은 아래쪽이 주황이라 방 전체가 갈색이었음.
+- **블렌더 없이 다시 굽기**: `room.glb` 에서 모양을 꺼냄 (`baker/glb_geo.mjs`) → 재질 평균 색은 5판 질감으로 (`baker/geo_mats.py`) → 굽기 → 노이즈 제거 (`baker/denoise.c`, 3D 자리·법선·밝기를 보고 섞는 à-trous) → 12비트 저장 (`baker/encode6.py`, 두 장 a + b/255)
+  ```
+  node baker/glb_geo.mjs room.glb <작업> <three 폴더>; python baker/geo_mats.py <작업>
+  g++ -O3 -march=native -std=c++17 -pthread baker/baker.cpp -o baker.bin; gcc -O3 -march=native -ffast-math baker/denoise.c -o denoise -lm
+  SKY5=1 SUN_OPEN=0 ./baker.bin <작업> <작업> Near 2048 256; ... Paper 1024 256; ... Far 1024 128   # 코어 2개에서 약 23분 + 19분 + 1.5분
+  ./denoise <작업> Near 2048; ./denoise <작업> Paper 1024; ./denoise <작업> Far 1024
+  python baker/encode6.py <작업> lm6 Near:2048:lm_near Paper:1024:lm_paper Far:1024:lm_far
+  ```
+  족자 앞 검은 막대도 굽기에서 뺌(다음 굽기부터 그림자 없음. 이번 판엔 아주 옅게 남음).
+- **화면**: 넓은 밝기(HDR)로 그린 뒤 → 빛 공기 → 빛 번짐(블룸, 밝은 곳만 아주 약하게) → AgX 톤 → 채도 살짝. 해상도 제한 풀어서 기기 원래 해상도.
+  햇빛 반짝임 한 점이 빛 번짐을 크게 부풀리지 않게 밝기를 4 에서 자름.
+- 주소 끝 조절값 (확인용): `?bloom=0` 빛 번짐 끄기, `ex=` 노출(2.2), `tm=aces`, `sat=` 채도(1.2), `vol=` 방 안 빛 공기(0.06), `vout=` 바깥 공기(0.015)
+- 확인: `node check/serve.mjs . 8123 <three 폴더>` 띄우고 `sh check/chrome.sh "pose=1.65,-0.95,2.42,-0.06" 찍은.png` (진짜 크롬, 소프트웨어 그래픽). 예전 headless-gl 확인 장치(check/run.sh)는 6판 화면 처리에는 안 맞음.

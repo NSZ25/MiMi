@@ -149,5 +149,4 @@ g = a[..., 1] / (a.sum(-1) / 3 + 1e-4); gz = np.clip((pblur(g, 3) - 1.0) * 6, 0,
 rough('glaze_r.jpg', 0.55 - 0.42 * gz)
 normal('glaze_n.jpg', a, 0.5, hp=5, smooth=0.6)
 
-# 14 족자: 걸린 자리 비율(0.4 x 1.0m)에 맞게 위아래 조금 잘라냄
-a = load(14)[110:2172 - 110]; save('scroll.jpg', a, (768, 1920))
+# 14 족자: 피피가 예전 그림(tex/scroll.jpg)을 더 좋아해서 쓰지 않음 (원본은 src5/14_scroll.webp)

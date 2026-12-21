@@ -123,7 +123,19 @@ bool traceRaw(V o, V d, float tmax, Hit& h) {
 // ---------------- 빛 ----------------
 V SUN_DIR, SUN_COL; float SUN_STR = 9.0f, SUN_COS;
 const float PAPER_T = 0.16f, PAPER_TL = 0.55f;
-V sky(V d) {   // 블렌더 하늘과 같은 그라데이션
+int SKY5 = 0;   // 1: 6판 하늘 (맑은 푸른 하늘 + 해 둘레 금빛). 0: 4판까지의 블렌더 하늘
+V sky(V d) {
+  if (SKY5) {   // 페이지(index.html)의 하늘 셰이더와 같은 식
+    float y = d.y;
+    if (y < 0) { float g = std::min(1.0f, -y * 6.0f); V h = {0.80f, 0.84f, 0.92f}; V gr = {0.30f, 0.28f, 0.25f}; return (h * (1 - g) + gr * g) * 0.75f; }
+    float t = std::pow(y, 0.45f);
+    V hor = {0.80f, 0.84f, 0.92f}, zen = {0.20f, 0.38f, 0.85f};
+    V c = (hor * (1 - t) + zen * t) * 0.75f;
+    float s = std::max(0.0f, dot(d, SUN_DIR));
+    float glow = 0.9f * std::pow(s, 10.0f) + 0.25f * std::pow(s, 3.0f);
+    c = c + V{1.0f, 0.70f, 0.42f} * glow * (1.0f - 0.6f * t);
+    return c;
+  }
   float z = d.y; float t = std::min(1.0f, std::max(0.0f, (z - 0.5f) / 0.35f));
   V a = {1.0f, 0.82f, 0.62f}, b = {0.32f, 0.52f, 0.95f};
   return (a * (1 - t) + b * t) * 1.1f;
@@ -150,9 +162,10 @@ static inline V shadeNormal(const Tri& T, float u, float v) { return norm(T.n[0]
 // 점 p (면 방향 n) 에 들어오는 빛을 반구 한 방향으로 추정: 결과는 E/pi 를 세 갈래로
 struct Split { V sun{0, 0, 0}, sky{0, 0, 0}, bounce{0, 0, 0}; };
 int MAXB = 5;
+int SUN_OPEN = 1;   // 0: 첫 지점에 막힘 없이 바로 오는 햇빛은 빼고 구움 (페이지가 그림자 지도로 실시간 그림), 창호지를 거쳐 온 햇빛만 남김
 void gather(V p, V n, Rng& r, Split& out, bool firstSun = true) {
   // 첫 지점의 햇빛 (직접)
-  if (firstSun) { V l = sunSample(r); float c = dot(n, l); if (c > 0) { float vis = sunVis(p + n * 2e-4f, l); out.sun = out.sun + SUN_COL * (SUN_STR * c * vis / 3.14159265f); } }
+  if (firstSun) { V l = sunSample(r); float c = dot(n, l); if (c > 0) { float vis = sunVis(p + n * 2e-4f, l); if (!SUN_OPEN && vis > 0.999f) vis = 0.0f; out.sun = out.sun + SUN_COL * (SUN_STR * c * vis / 3.14159265f); } }
   V o = p + n * 2e-4f, d = cosDir(n, r), thr = {1, 1, 1}; int passes = 0;
   for (int b = 0; b <= MAXB; b++) {
     Hit h;
@@ -183,6 +196,10 @@ void gather(V p, V n, Rng& r, Split& out, bool firstSun = true) {
 int main(int argc, char** argv) {
   if (argc < 6) { fprintf(stderr, "usage: baker geo_dir out_dir group size spp [bounces]\n"); return 1; }
   std::string gd = argv[1], od = argv[2], group = argv[3]; int S = atoi(argv[4]), SPP = atoi(argv[5]); if (argc > 6) MAXB = atoi(argv[6]);
+  // 환경 변수: SKY5=1 (6판 하늘), SUN_OPEN=0 (막힘 없는 직접 햇빛 빼기, 창호지 그룹은 상관없이 다 구움), SUN_STR=세기
+  if (getenv("SKY5")) SKY5 = atoi(getenv("SKY5"));
+  if (getenv("SUN_OPEN") && group != "Paper") SUN_OPEN = atoi(getenv("SUN_OPEN"));
+  if (getenv("SUN_STR")) SUN_STR = (float)atof(getenv("SUN_STR"));
   // 재질 (geo.json 에서 albedo, paper 만 읽음: 간단한 파서)
   { std::ifstream f(gd + "/geo.json"); std::stringstream ss; ss << f.rdbuf(); std::string s = ss.str();
     size_t p = s.find("\"mats\"");
@@ -264,6 +281,10 @@ int main(int argc, char** argv) {
         for (int c = 0; c < 4; c++) for (int k = 0; k < 3; k++) acc[c][k] += out[c][j * 3 + k]; }
       if (n) { for (int c = 0; c < 4; c++) for (int k = 0; k < 3; k++) out[c][id * 3 + k] = acc[c][k] / n; nf[id] = 1; } }
     filled = nf; }
+  { std::vector<float> pp((size_t)S * S * 4, 0.0f), nn((size_t)S * S * 3, 0.0f);   // 노이즈 제거용: 텍셀 자리(xyz + 있음 표시)와 법선
+    for (size_t id = 0; id < (size_t)S * S; id++) if (owner[id] >= 0) { const Texel& t = tex[owner[id]]; pp[id * 4] = t.p.x; pp[id * 4 + 1] = t.p.y; pp[id * 4 + 2] = t.p.z; pp[id * 4 + 3] = 1; nn[id * 3] = t.n.x; nn[id * 3 + 1] = t.n.y; nn[id * 3 + 2] = t.n.z; }
+    FILE* f = fopen((od + "/" + group + "_pos.f32").c_str(), "wb"); fwrite(pp.data(), 4, pp.size(), f); fclose(f);
+    f = fopen((od + "/" + group + "_nrm.f32").c_str(), "wb"); fwrite(nn.data(), 4, nn.size(), f); fclose(f); }
   const char* nm[4] = {"_sun", "_sky", "_bounce", ""};
   for (int c = 0; c < 4; c++) { FILE* f = fopen((od + "/" + group + nm[c] + ".f32").c_str(), "wb"); fwrite(out[c].data(), 4, out[c].size(), f); fclose(f); }
   printf("wrote %s\n", group.c_str());
