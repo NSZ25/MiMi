@@ -10,7 +10,9 @@ const { MeshoptDecoder } = await import(pathToFileURL(path.join(threeDir, 'examp
 const buf = fs.readFileSync(glbPath); const l = new GLTFLoader(); l.setMeshoptDecoder(MeshoptDecoder);
 const gltf = await new Promise((res, rej) => l.parse(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength), '', res, rej));
 gltf.scene.updateMatrixWorld(true);
-const GROUPS = ['Near', 'Paper', 'Far', 'Shell'], names = [], tris = [];
+const { buildMansion, editRoom } = await import(pathToFileURL(path.join(path.dirname(new URL(import.meta.url).pathname), '../mansion/mansion.js')));
+editRoom(gltf.scene);
+const GROUPS = ['Near', 'Paper', 'Far', 'Shell', 'M', 'MP', 'X'], names = [], tris = [];
 const mid = n => { let i = names.indexOf(n); if (i < 0) { names.push(n); i = names.length - 1; } return i; };
 gltf.scene.traverse(o => {
   if (!o.isMesh) return;
@@ -24,9 +26,6 @@ gltf.scene.traverse(o => {
     for (let k = 0; k < 3; k++) { const i = I ? I.getX(t + k) : t + k;
       v.fromBufferAttribute(P, i).applyMatrix4(o.matrixWorld); n.fromBufferAttribute(N, i).applyMatrix3(nm).normalize();
       vs.push([v.x, v.y, v.z, n.x, n.y, n.z, L ? L.getX(i) : 0, L ? 1 - L.getY(i) : 0, 0, 0]); }   // 라이트맵 v 는 블렌더 기준(위아래 반대)
-    // 족자 앞 검은 세로 막대는 페이지에서 빼므로 굽기에서도 뺌 (그림자가 남지 않게)
-    if (o.material.name === 'black') { const cx = (vs[0][0] + vs[1][0] + vs[2][0]) / 3, cz = (vs[0][2] + vs[1][2] + vs[2][2]) / 3, cy = (vs[0][1] + vs[1][1] + vs[2][1]) / 3;
-      if (Math.abs(cx + 1.8) < 0.03 && cz > -2.99 && cz < -2.93 && cy > 0.6 && cy < 1.3) continue; }
     tris.push([g, m, vs]);
   }
 });
@@ -50,11 +49,19 @@ box('post', X0 - 0.2, X1 + 0.2, CEIL + 0.015, CEIL + 0.06, Z0 - 0.9, Z1 + 0.1);
 box('post', X0 - 0.1, 1.0, CEIL + 0.01, CEIL + 0.04, D - 0.1, Z0);
 quad('roof', [[X0 - 0.7, slope(Z1) + 0.25, Z1], [X1 + 0.7, slope(Z1) + 0.25, Z1], [X1 + 0.7, slope(EAVE_Z) + 0.25, EAVE_Z], [X0 - 0.7, slope(EAVE_Z) + 0.25, EAVE_Z]]);
 box('roof', X0 - 0.7, X1 + 0.7, CEIL + 0.06, CEIL + 1.2, Z0 - 1.0, Z1 + 0.05, ['-y']);
-box('post', X0 - 0.7, X0 - 0.25, FL - 0.3, CEIL + 0.3, Z0 - 1.0, Z0 - 0.3);
+// ---- 7판: 저택 (mansion/mansion.js 가 지은 모양 그대로) ----
+const K = buildMansion();
+for (const q of K.meshes.values()) {
+  if (q.nobake) continue; const g = { M: 4, MP: 5, X: 6, S: 3 }[q.group], m = mid(q.mat);
+  for (let t = 0; t < q.idx.length; t += 3) tris.push([g, m, [0, 1, 2].map(k => { const i = q.idx[t + k]; return [q.pos[i * 3], q.pos[i * 3 + 1], q.pos[i * 3 + 2], q.nrm[i * 3], q.nrm[i * 3 + 1], q.nrm[i * 3 + 2], q.uv1[i * 2], 1 - q.uv1[i * 2 + 1], 0, 0]; })]);
+}
+fs.mkdirSync(out, { recursive: true });
+fs.writeFileSync(path.join(out, 'lamps.txt'), K.lamps.map(l => [...l.p, l.r, l.clear, l.i, ...l.c].join(' ')).join('\n') + '\n');
+console.log('빛 그림 자리 %', K.use, '조각', K.charts.length, 'hash', K.hash);
 // ---- 쓰기 ----
 const B = Buffer.alloc(4 + tris.length * (8 + 3 * 40)); let o = 0;
 B.writeInt32LE(tris.length, o); o += 4;
 for (const [g, m, vs] of tris) { B.writeInt32LE(g, o); B.writeInt32LE(m, o + 4); o += 8; for (const v of vs) for (const x of v) { B.writeFloatLE(x, o); o += 4; } }
 fs.mkdirSync(out, { recursive: true }); fs.writeFileSync(path.join(out, 'geo.bin'), B); fs.writeFileSync(path.join(out, 'names.json'), JSON.stringify(names));
-const cnt = [0, 0, 0, 0]; for (const t of tris) cnt[t[0]]++;
+const cnt = [0, 0, 0, 0, 0, 0, 0]; for (const t of tris) cnt[t[0]]++;
 console.log('tris', tris.length, GROUPS.map((g, i) => g + ' ' + cnt[i]).join(', '), 'mats', names.length);

@@ -94,6 +94,11 @@ static inline bool hitTri(const Tri& T, V o, V d, float& t, float& u, float& v) 
   V qv = cross(tv, e1); v = dot(d, qv) * id; if (v < 0 || u + v > 1) return false;
   t = dot(e2, qv) * id; return t > 1e-4f;
 }
+static inline float nearBox(const Box& b, V o, V inv, float tmax) {
+  float t0 = 0, t1 = tmax;
+  for (int a = 0; a < 3; a++) { float n = ((&b.lo.x)[a] - (&o.x)[a]) * (&inv.x)[a], f = ((&b.hi.x)[a] - (&o.x)[a]) * (&inv.x)[a]; if (n > f) std::swap(n, f); t0 = std::max(t0, n); t1 = std::min(t1, f); }
+  return t0 > t1 ? 1e30f : t0;
+}
 struct Hit { float t; int tri; float u, v; };
 bool traceRaw(V o, V d, float tmax, Hit& h);
 struct Mat; extern std::vector<Mat> mats;
@@ -115,9 +120,23 @@ bool traceRaw(V o, V d, float tmax, Hit& h) {
     if (!hitBox(n.b, o, inv, h.t)) continue;
     if (n.count) {
       for (int i = n.start; i < n.start + n.count; i++) { float t, u, v; if (hitTri(tris[idx[i]], o, d, t, u, v) && t < h.t) { h.t = t; h.tri = idx[i]; h.u = u; h.v = v; } }
-    } else { st[sp++] = n.left; st[sp++] = n.right; }
+    } else {   // 가까운 쪽부터 (먼 쪽은 나중에, 이미 더 가까운 걸 맞혔으면 건너뜀)
+      float a = nearBox(nodes[n.left].b, o, inv, h.t), b = nearBox(nodes[n.right].b, o, inv, h.t);
+      if (a <= b) { if (b < 1e29f) st[sp++] = n.right; if (a < 1e29f) st[sp++] = n.left; } else { if (a < 1e29f) st[sp++] = n.left; if (b < 1e29f) st[sp++] = n.right; }
+    }
   }
   return h.tri >= 0;
+}
+// 막히는지만 보는 광선 (그림자용): 불투명한 것 하나라도 맞으면 끝
+bool blocked(V o, V d, float tmax) {
+  V inv = {1.0f / (std::fabs(d.x) > 1e-12f ? d.x : 1e-12f), 1.0f / (std::fabs(d.y) > 1e-12f ? d.y : 1e-12f), 1.0f / (std::fabs(d.z) > 1e-12f ? d.z : 1e-12f)};
+  int st[64]; int sp = 0; st[sp++] = 0;
+  while (sp) {
+    const Node& n = nodes[st[--sp]]; if (!hitBox(n.b, o, inv, tmax)) continue;
+    if (n.count) { for (int i = n.start; i < n.start + n.count; i++) { float t, u, v; if (hitTri(tris[idx[i]], o, d, t, u, v) && t < tmax && !isPaperTri(idx[i])) return true; } }
+    else { st[sp++] = n.left; st[sp++] = n.right; }
+  }
+  return false;
 }
 
 // ---------------- 빛 ----------------
@@ -149,6 +168,7 @@ static inline V sunSample(Rng& r) {   // 해 원반 안의 한 방향
 }
 // 해까지 막힘 없는 정도 (창호지는 16%씩 통과)
 float sunVis(V p, V l) {
+  if (blocked(p, l, 1e4f)) return 0.0f;
   float tr = 1.0f; V o = p;
   for (int k = 0; k < 8; k++) {
     Hit h; if (!trace(o, l, 1e4f, h)) return tr;
@@ -157,21 +177,34 @@ float sunVis(V p, V l) {
   }
   return tr;
 }
+// 7판: 등불 (안돈·촛불·초롱·화로). lamps.txt 한 줄에 하나: x y z 반지름 비울거리 세기 r g b
+struct Lamp { V p; float r, clear, i; V c; }; std::vector<Lamp> lamps;
+V lampLight(V p, V n, Rng& r) {   // 들어오는 빛 E/pi. 센 등불을 더 자주 골라 광선 하나만 쏨
+  float w[64], tot = 0; int N = std::min<int>(64, (int)lamps.size());
+  for (int k = 0; k < N; k++) { V d = lamps[k].p - p; float d2 = dot(d, d); w[k] = d2 > 64.0f ? 0.0f : lamps[k].i * std::max(0.0f, dot(n, d) / std::sqrt(d2) + 0.05f) / std::max(0.02f, d2); tot += w[k]; }
+  if (tot < 2e-4f) return {0, 0, 0};
+  float x = r.f() * tot; int k = 0; while (k < N - 1 && x >= w[k]) { x -= w[k]; k++; } if (w[k] <= 0) return {0, 0, 0};
+  const Lamp& L = lamps[k]; V q = L.p + norm(V{r.f() * 2 - 1, r.f() * 2 - 1, r.f() * 2 - 1}) * L.r, d = q - p; float d2 = dot(d, d), l = std::sqrt(d2); d = d * (1.0f / l);
+  float c = dot(n, d); if (c <= 0) return {0, 0, 0}; if (l > L.clear && blocked(p, d, l - L.clear)) return {0, 0, 0};
+  return L.c * (L.i * c / std::max(0.02f, d2) / 3.14159265f * tot / w[k]);
+}
 static inline V shadeNormal(const Tri& T, float u, float v) { return norm(T.n[0] * (1 - u - v) + T.n[1] * u + T.n[2] * v); }
 
 // 점 p (면 방향 n) 에 들어오는 빛을 반구 한 방향으로 추정: 결과는 E/pi 를 세 갈래로
-struct Split { V sun{0, 0, 0}, sky{0, 0, 0}, bounce{0, 0, 0}; };
+struct Split { V sun{0, 0, 0}, sky{0, 0, 0}, bounce{0, 0, 0}; int back = 0; };   // back: 첫 광선이 물건 '속'을 본 횟수 (파묻힌 자리 찾기)
 int MAXB = 5;
 int SUN_OPEN = 1;   // 0: 첫 지점에 막힘 없이 바로 오는 햇빛은 빼고 구움 (페이지가 그림자 지도로 실시간 그림), 창호지를 거쳐 온 햇빛만 남김
 void gather(V p, V n, Rng& r, Split& out, bool firstSun = true) {
   // 첫 지점의 햇빛 (직접)
   if (firstSun) { V l = sunSample(r); float c = dot(n, l); if (c > 0) { float vis = sunVis(p + n * 2e-4f, l); if (!SUN_OPEN && vis > 0.999f) vis = 0.0f; out.sun = out.sun + SUN_COL * (SUN_STR * c * vis / 3.14159265f); } }
+  if (!lamps.empty()) out.bounce = out.bounce + lampLight(p + n * 2e-4f, n, r);
   V o = p + n * 2e-4f, d = cosDir(n, r), thr = {1, 1, 1}; int passes = 0;
   for (int b = 0; b <= MAXB; b++) {
     Hit h;
     if (!trace(o, d, 1e4f, h)) { V s = mul(thr, sky(d)); if (b == 0) out.sky = out.sky + s; else out.bounce = out.bounce + s; return; }
     const Tri& T = tris[h.tri]; const Mat& M = mats[T.m];
     V x = o + d * h.t; V sn = shadeNormal(T, h.u, h.v); V gn = T.ng;
+    if (b == 0 && !M.paper && dot(gn, d) > 0 && h.t < 0.5f) out.back++;
     if (dot(gn, d) > 0) { gn = gn * -1.0f; sn = sn * -1.0f; }   // 뒷면에서 맞았으면 뒤집어서 (블렌더처럼 양면)
     if (M.paper) {
       float q = r.f();
@@ -186,6 +219,7 @@ void gather(V p, V n, Rng& r, Split& out, bool firstSun = true) {
       thr = mul(thr, M.albedo);
       V l = sunSample(r); float c = dot(sn, l);
       if (c > 0) { float vis = sunVis(x + gn * 2e-4f, l); V add = mul(thr, SUN_COL) * (SUN_STR * c * vis / 3.14159265f); add = add * (1.0f / std::max(1.0f, maxc(add) / 3.0f)); out.bounce = out.bounce + add; }
+      if (!lamps.empty()) { V add = mul(thr, lampLight(x + gn * 2e-4f, sn, r)); add = add * (1.0f / std::max(1.0f, maxc(add) / 1.5f)); out.bounce = out.bounce + add; }
       o = x + gn * 2e-4f; d = cosDir(sn, r);
     }
     if (b >= 2) { float pr = std::min(0.95f, maxc(thr)); if (r.f() > pr) return; thr = thr * (1.0f / pr); }
@@ -198,7 +232,7 @@ int main(int argc, char** argv) {
   std::string gd = argv[1], od = argv[2], group = argv[3]; int S = atoi(argv[4]), SPP = atoi(argv[5]); if (argc > 6) MAXB = atoi(argv[6]);
   // 환경 변수: SKY5=1 (6판 하늘), SUN_OPEN=0 (막힘 없는 직접 햇빛 빼기, 창호지 그룹은 상관없이 다 구움), SUN_STR=세기
   if (getenv("SKY5")) SKY5 = atoi(getenv("SKY5"));
-  if (getenv("SUN_OPEN") && group != "Paper") SUN_OPEN = atoi(getenv("SUN_OPEN"));
+  if (getenv("SUN_OPEN") && group != "Paper" && group != "MP") SUN_OPEN = atoi(getenv("SUN_OPEN"));
   if (getenv("SUN_STR")) SUN_STR = (float)atof(getenv("SUN_STR"));
   // 재질 (geo.json 에서 albedo, paper 만 읽음: 간단한 파서)
   { std::ifstream f(gd + "/geo.json"); std::stringstream ss; ss << f.rdbuf(); std::string s = ss.str();
@@ -206,7 +240,8 @@ int main(int argc, char** argv) {
     while ((p = s.find("\"albedo\"", p)) != std::string::npos) {
       Mat m; size_t a = s.find('[', p); sscanf(s.c_str() + a + 1, "%f , %f , %f", &m.albedo.x, &m.albedo.y, &m.albedo.z);
       size_t q = s.find("\"paper\"", a); m.paper = s.compare(s.find(':', q) + 2, 4, "true") == 0; mats.push_back(m); p = q; } }
-  std::vector<std::string> groups = {"Near", "Paper", "Far", "Shell"};
+  std::vector<std::string> groups = {"Near", "Paper", "Far", "Shell", "M", "MP", "X"};
+  { std::ifstream f(gd + "/lamps.txt"); Lamp L; while (f >> L.p.x >> L.p.y >> L.p.z >> L.r >> L.clear >> L.i >> L.c.x >> L.c.y >> L.c.z) lamps.push_back(L); }
   int G = (int)(std::find(groups.begin(), groups.end(), group) - groups.begin());
   { FILE* f = fopen((gd + "/geo.bin").c_str(), "rb"); int n; fread(&n, 4, 1, f); tris.resize(n);
     for (int i = 0; i < n; i++) { Tri& T = tris[i]; fread(&T.g, 4, 1, f); fread(&T.m, 4, 1, f);
@@ -242,7 +277,7 @@ int main(int argc, char** argv) {
   printf("texels %zu (%.1f%% of atlas)\n", tex.size(), 100.0 * tex.size() / ((double)S * S));
   std::vector<Split> res(tex.size());
   std::atomic<size_t> next{0}; auto t0 = std::chrono::steady_clock::now();
-  bool isPaper = (group == "Paper");
+  bool isPaper = (group == "Paper" || group == "MP"); bool chk = (group == "M" || group == "X"); std::vector<char> bad(tex.size(), 0);
   auto work = [&]() {
     for (;;) {
       size_t i0 = next.fetch_add(256); if (i0 >= tex.size()) return;
@@ -261,6 +296,7 @@ int main(int argc, char** argv) {
           } else if (r.f() < PAPER_TL) { Split tmp; gather(T.p - T.n * 4e-4f, T.n * -1.0f, r, tmp); acc.sun = acc.sun + tmp.sun; acc.sky = acc.sky + tmp.sky; acc.bounce = acc.bounce + tmp.bounce; }
           else { Split tmp; gather(T.p, T.n, r, tmp); acc.sun = acc.sun + tmp.sun; acc.sky = acc.sky + tmp.sky; acc.bounce = acc.bounce + tmp.bounce; }
         }
+        if (chk && acc.back > SPP * 0.35f) bad[i] = 1;   // 다른 물건 속에 파묻힌 칸: 버리고 이웃 값으로 채움 (가장자리에 검은 때가 끼지 않게)
         float k = 1.0f / SPP; res[i] = {acc.sun * k, acc.sky * k, acc.bounce * k};
       }
       size_t dn = std::min(tex.size(), i0 + 256);
@@ -269,6 +305,14 @@ int main(int argc, char** argv) {
   };
   unsigned NT = std::max(1u, std::thread::hardware_concurrency()); std::vector<std::thread> th; for (unsigned i = 0; i < NT; i++) th.emplace_back(work); for (auto& t : th) t.join();
   double el = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); printf("done in %.0fs\n", el);
+  { // 파묻힌 칸: 같은 면의 멀쩡한 이웃 값으로 채움 (남의 조각 값이 묻어 오지 않게 자리·방향을 봄). 끝까지 못 채우면 제 값 그대로
+    size_t n = 0; for (char c : bad) n += c; printf("buried %zu\n", n);
+    for (int it = 0; it < 60 && n; it++) { std::vector<std::pair<int, Split>> fix;
+      for (int y = 0; y < S; y++) for (int x = 0; x < S; x++) { int o = owner[(size_t)y * S + x]; if (o < 0 || !bad[o]) continue; Split a; int c = 0;
+        for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) { int xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= S || yy >= S) continue; int q = owner[(size_t)yy * S + xx]; if (q < 0 || bad[q]) continue;
+          V d = tex[q].p - tex[o].p; if (dot(d, d) > 0.02f || dot(tex[q].n, tex[o].n) < 0.8f || std::fabs(dot(d, tex[o].n)) > 0.01f) continue; a.sun = a.sun + res[q].sun; a.sky = a.sky + res[q].sky; a.bounce = a.bounce + res[q].bounce; c++; }
+        if (c) { float k = 1.0f / c; fix.push_back({o, {a.sun * k, a.sky * k, a.bounce * k}}); } }
+      if (fix.empty()) break; for (auto& f : fix) { res[f.first] = f.second; bad[f.first] = 0; } } }
   // 빈 칸을 이웃 값으로 채움 (가장자리 번짐 막기, 6칸)
   std::vector<float> out[4]; for (auto& o : out) o.assign((size_t)S * S * 3, 0.0f);
   std::vector<char> filled((size_t)S * S, 0);

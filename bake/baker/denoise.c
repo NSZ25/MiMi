@@ -1,7 +1,7 @@
 /* 빛 그림 노이즈 제거 (블렌더 OIDN 대신): 가장자리를 지키는 à-trous 흐림 5번
    - 같은 자리(3D)·같은 방향(법선)·비슷한 밝기인 텍셀끼리만 섞음 → 다른 면, 그림자 경계로 번지지 않음
    빌드: gcc -O3 -march=native -ffast-math baker/denoise.c -o denoise -lm
-   실행: ./denoise <폴더> <그룹> <크기> [세기]   입력 <그룹>.f32 <그룹>_pos.f32 <그룹>_nrm.f32 → 출력 <그룹>_dn.f32 */
+   실행: ./denoise <폴더> <그룹> <크기> [세기] [반복 = 5, 한 번마다 번지는 거리 두 배]   입력 <그룹>.f32 <그룹>_pos.f32 <그룹>_nrm.f32 → 출력 <그룹>_dn.f32 */
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
@@ -9,7 +9,7 @@
 static float *rd(const char *p, size_t n) { FILE *f = fopen(p, "rb"); if (!f) { perror(p); exit(1); } float *b = malloc(n * 4); if (fread(b, 4, n, f) != n) { fprintf(stderr, "short %s\n", p); exit(1); } fclose(f); return b; }
 int main(int c, char **v) {
   if (c < 4) { fprintf(stderr, "usage\n"); return 1; }
-  const char *d = v[1], *g = v[2]; int S = atoi(v[3]); float K = c > 4 ? atof(v[4]) : 1.0f;
+  const char *d = v[1], *g = v[2]; int S = atoi(v[3]); float K = c > 4 ? atof(v[4]) : 1.0f; int IT = c > 5 ? atoi(v[5]) : 5;
   char p[512]; size_t N = (size_t)S * S;
   snprintf(p, 512, "%s/%s.f32", d, g); float *L = rd(p, N * 3);
   snprintf(p, 512, "%s/%s_pos.f32", d, g); float *P = rd(p, N * 4);
@@ -23,7 +23,7 @@ int main(int c, char **v) {
     ts[i] = best < 1e8f ? best : 0.01f; }
   float *A = malloc(N * 12), *B = malloc(N * 12); memcpy(A, L, N * 12);
   const float h[5] = {1.f/16, 1.f/4, 3.f/8, 1.f/4, 1.f/16};
-  for (int it = 0; it < 5; it++) {
+  for (int it = 0; it < IT; it++) {
     int st = 1 << it;
     float sl = 0.30f * K * (1.0f + 0.5f * it);   /* 밝기 차이 허용 (로그) */
     for (int y = 0; y < S; y++) for (int x = 0; x < S; x++) {
